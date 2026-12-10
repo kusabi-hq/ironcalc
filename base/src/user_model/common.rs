@@ -216,10 +216,22 @@ pub struct UserModel<'a> {
     history: History,
     send_queue: Vec<QueueDiffs>,
     pause_evaluation: bool,
+    group: Group,
     /// What the user is looking at: selected sheet, selection and scroll
     /// position of each sheet, window size. Runtime state only: it is not
     /// part of the workbook and is not serialized.
     pub(crate) view: WorkbookView,
+}
+
+/// An open group of actions (see [UserModel::begin_group]).
+#[derive(Default)]
+struct Group {
+    /// Nesting depth: 0 means no group is open
+    depth: usize,
+    /// Diffs of the actions done since the outermost group began
+    diffs: DiffList,
+    /// Whether evaluation was paused when the outermost group began
+    was_paused: bool,
 }
 
 /// Given the index of the currently selected sheet, returns the index that same
@@ -257,6 +269,7 @@ impl<'a> UserModel<'a> {
             history: History::default(),
             send_queue: vec![],
             pause_evaluation: false,
+            group: Group::default(),
             view: WorkbookView::default(),
         }
     }
@@ -277,6 +290,7 @@ impl<'a> UserModel<'a> {
             history: History::default(),
             send_queue: vec![],
             pause_evaluation: false,
+            group: Group::default(),
             view: WorkbookView::default(),
         })
     }
@@ -292,6 +306,7 @@ impl<'a> UserModel<'a> {
             history: History::default(),
             send_queue: vec![],
             pause_evaluation: false,
+            group: Group::default(),
             view: WorkbookView::default(),
         })
     }
@@ -329,9 +344,12 @@ impl<'a> UserModel<'a> {
 
     /// Undoes last change if any, places the change in the redo list and evaluates the model if needed
     ///
+    /// Fails if a group is open.
+    ///
     /// See also:
     /// * [UserModel::redo]
     pub fn undo(&mut self) -> Result<(), String> {
+        self.check_no_open_group()?;
         if let Some(diff_list) = self.history.undo() {
             self.apply_undo_diff_list(&diff_list)?;
             self.send_queue.push(QueueDiffs {
@@ -344,9 +362,12 @@ impl<'a> UserModel<'a> {
 
     /// Redoes the last undone change, places the change in the undo list and evaluates the model if needed
     ///
+    /// Fails if a group is open.
+    ///
     /// See also:
     /// * [UserModel::redo]
     pub fn redo(&mut self) -> Result<(), String> {
+        self.check_no_open_group()?;
         if let Some(diff_list) = self.history.redo() {
             self.apply_diff_list(&diff_list)?;
             self.send_queue.push(QueueDiffs {
@@ -355,6 +376,120 @@ impl<'a> UserModel<'a> {
             });
         };
         Ok(())
+    }
+
+    /// Starts a group of actions: every action until the matching [UserModel::end_group]
+    /// becomes a single entry in the undo history and in the send queue.
+    ///
+    /// Groups can be nested; only the outermost one makes an entry.
+    /// Evaluation is paused while a group is open and the model is evaluated once when it ends.
+    ///
+    /// See also:
+    /// * [UserModel::end_group]
+    /// * [UserModel::group]
+    pub fn begin_group(&mut self) {
+        if self.group.depth == 0 {
+            self.group.was_paused = self.pause_evaluation;
+            self.pause_evaluation = true;
+        }
+        self.group.depth += 1;
+    }
+
+    /// Ends the group started by the matching [UserModel::begin_group].
+    ///
+    /// When the outermost group ends, the diffs of all its actions are pushed as one entry
+    /// (nothing is pushed if no action changed the model) and the model is evaluated
+    /// unless evaluation was paused before the group began.
+    ///
+    /// See also:
+    /// * [UserModel::begin_group]
+    pub fn end_group(&mut self) -> Result<(), String> {
+        if self.group.depth == 0 {
+            return Err("No group is open".to_string());
+        }
+        self.group.depth -= 1;
+        if self.group.depth > 0 {
+            return Ok(());
+        }
+        let diff_list = std::mem::take(&mut self.group.diffs);
+        self.pause_evaluation = self.group.was_paused;
+        if !diff_list.is_empty() {
+            self.push_diff_list(diff_list);
+        }
+        self.evaluate_if_not_paused();
+        Ok(())
+    }
+
+    /// Runs `f` inside a group, so all the actions it does are a single undo step.
+    ///
+    /// The group is ended whether `f` succeeds or fails. If `f` fails, the actions it
+    /// completed before the error stay applied and are recorded as one step.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use ironcalc_base::UserModel;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut model = UserModel::new_empty("model", "en", "UTC", "en")?;
+    /// model.group(|m| {
+    ///     m.set_user_input(0, 1, 1, "1")?;
+    ///     m.set_user_input(0, 1, 2, "=A1+1")
+    /// })?;
+    /// assert_eq!(model.get_formatted_cell_value(0, 1, 2)?, "2");
+    /// model.undo()?;
+    /// assert_eq!(model.get_formatted_cell_value(0, 1, 1)?, "");
+    /// assert_eq!(model.get_formatted_cell_value(0, 1, 2)?, "");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// See also:
+    /// * [UserModel::begin_group]
+    pub fn group<R, F>(&mut self, f: F) -> Result<R, String>
+    where
+        F: FnOnce(&mut Self) -> Result<R, String>,
+    {
+        self.begin_group();
+        let result = f(self);
+        self.end_group()?;
+        result
+    }
+
+    /// Returns true if a group is open
+    pub fn is_group_open(&self) -> bool {
+        self.group.depth > 0
+    }
+
+    /// Sets the maximum number of entries kept in the undo history.
+    ///
+    /// `None` (the default) keeps every entry. `Some(n)` drops the oldest entries beyond `n`.
+    /// `Some(0)` keeps no history at all: [UserModel::undo] and [UserModel::redo] do nothing,
+    /// but the send queue still gets every change. This is useful for an application that
+    /// keeps its own history with [UserModel::flush_send_queue],
+    /// [UserModel::apply_external_diffs] and [UserModel::undo_external_diffs].
+    pub fn set_history_limit(&mut self, limit: Option<usize>) {
+        self.history.limit = limit;
+        self.history.trim();
+    }
+
+    /// Returns the maximum number of entries kept in the undo history
+    pub fn get_history_limit(&self) -> Option<usize> {
+        self.history.limit
+    }
+
+    /// Removes every entry of the undo and redo history
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
+    /// Returns the number of entries in the undo history
+    pub fn undo_len(&self) -> usize {
+        self.history.undo_stack.len()
+    }
+
+    /// Returns the number of entries in the redo history
+    pub fn redo_len(&self) -> usize {
+        self.history.redo_stack.len()
     }
 
     /// Returns true if there are items to be undone
@@ -412,19 +547,62 @@ impl<'a> UserModel<'a> {
     ///
     /// This is used together with [flush_send_queue](UserModel::flush_send_queue) to keep two remote models in sync
     ///
+    /// The diffs are not added to the undo history. The model is evaluated once at the end if needed.
+    ///
     /// See also:
     /// * [UserModel::flush_send_queue]
+    /// * [UserModel::undo_external_diffs]
     pub fn apply_external_diffs(&mut self, diff_list_str: &[u8]) -> Result<(), String> {
-        if let Ok(queue_diffs_list) = bitcode::decode::<Vec<QueueDiffs>>(diff_list_str) {
-            for queue_diff in queue_diffs_list {
-                if matches!(queue_diff.r#type, DiffType::Redo) {
-                    self.apply_diff_list(&queue_diff.list)?;
-                } else {
-                    self.apply_undo_diff_list(&queue_diff.list)?;
-                }
-            }
-        } else {
-            return Err("Error parsing diff list".to_string());
+        self.check_no_open_group()?;
+        let queue_diffs_list = decode_queue(diff_list_str)?;
+        let mut needs_evaluation = false;
+        for queue_diff in queue_diffs_list {
+            needs_evaluation |= match queue_diff.r#type {
+                DiffType::Redo => self.apply_diffs(&queue_diff.list)?,
+                DiffType::Undo => self.apply_undo_diffs(&queue_diff.list)?,
+            };
+        }
+        if needs_evaluation {
+            self.evaluate_if_not_paused();
+        }
+        Ok(())
+    }
+
+    /// Reverts external diffs previously applied with [apply_external_diffs](UserModel::apply_external_diffs),
+    /// or diffs returned by [flush_send_queue](UserModel::flush_send_queue) on this model.
+    ///
+    /// The entries are reverted last first, so `undo_external_diffs(q)` after `apply_external_diffs(q)`
+    /// leaves the model as it was. The diffs are not added to the undo history.
+    /// The model is evaluated once at the end if needed.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use ironcalc_base::UserModel;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut model = UserModel::new_empty("model", "en", "UTC", "en")?;
+    /// model.set_history_limit(Some(0));
+    /// model.set_user_input(0, 1, 1, "42")?;
+    /// let step = model.flush_send_queue();
+    /// model.undo_external_diffs(&step)?;
+    /// assert_eq!(model.get_formatted_cell_value(0, 1, 1)?, "");
+    /// model.apply_external_diffs(&step)?;
+    /// assert_eq!(model.get_formatted_cell_value(0, 1, 1)?, "42");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn undo_external_diffs(&mut self, diff_list_str: &[u8]) -> Result<(), String> {
+        self.check_no_open_group()?;
+        let queue_diffs_list = decode_queue(diff_list_str)?;
+        let mut needs_evaluation = false;
+        for queue_diff in queue_diffs_list.iter().rev() {
+            needs_evaluation |= match queue_diff.r#type {
+                DiffType::Redo => self.apply_undo_diffs(&queue_diff.list)?,
+                DiffType::Undo => self.apply_diffs(&queue_diff.list)?,
+            };
+        }
+        if needs_evaluation {
+            self.evaluate_if_not_paused();
         }
         Ok(())
     }
@@ -2285,7 +2463,20 @@ impl<'a> UserModel<'a> {
         }
     }
 
-    pub(crate) fn push_diff_list(&mut self, diff_list: DiffList) {
+    pub(crate) fn push_diff_list(&mut self, mut diff_list: DiffList) {
+        if self.group.depth > 0 {
+            self.group.diffs.append(&mut diff_list);
+            return;
+        }
+        if self.history.limit == Some(0) {
+            // No history is kept: avoid cloning the list
+            self.history.push(vec![]);
+            self.send_queue.push(QueueDiffs {
+                r#type: DiffType::Redo,
+                list: diff_list,
+            });
+            return;
+        }
         self.send_queue.push(QueueDiffs {
             r#type: DiffType::Redo,
             list: diff_list.clone(),
@@ -2293,11 +2484,23 @@ impl<'a> UserModel<'a> {
         self.history.push(diff_list);
     }
 
+    fn check_no_open_group(&self) -> Result<(), String> {
+        if self.group.depth > 0 {
+            return Err("Not allowed while a group is open".to_string());
+        }
+        Ok(())
+    }
+
     pub(super) fn evaluate_if_not_paused(&mut self) {
         if !self.pause_evaluation {
             self.model.evaluate();
         }
     }
+}
+
+fn decode_queue(diff_list_str: &[u8]) -> Result<Vec<QueueDiffs>, String> {
+    bitcode::decode::<Vec<QueueDiffs>>(diff_list_str)
+        .map_err(|_| "Error parsing diff list".to_string())
 }
 
 #[cfg(test)]

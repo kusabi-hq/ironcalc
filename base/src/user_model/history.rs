@@ -323,11 +323,36 @@ pub(crate) type DiffList = Vec<Diff>;
 pub(crate) struct History {
     pub(crate) undo_stack: Vec<DiffList>,
     pub(crate) redo_stack: Vec<DiffList>,
+    /// Maximum number of entries kept in the undo stack (`None` means no limit)
+    pub(crate) limit: Option<usize>,
 }
 
 impl History {
     pub fn push(&mut self, diff_list: DiffList) {
+        self.redo_stack = vec![];
+        if self.limit == Some(0) {
+            return;
+        }
         self.undo_stack.push(diff_list);
+        self.trim();
+    }
+
+    /// Drops the oldest entries of the undo stack until it fits the limit
+    pub fn trim(&mut self) {
+        if let Some(limit) = self.limit {
+            if self.undo_stack.len() > limit {
+                let excess = self.undo_stack.len() - limit;
+                self.undo_stack.drain(..excess);
+            }
+            if self.redo_stack.len() > limit {
+                let excess = self.redo_stack.len() - limit;
+                self.redo_stack.drain(..excess);
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.undo_stack = vec![];
         self.redo_stack = vec![];
     }
 

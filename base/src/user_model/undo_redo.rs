@@ -13,6 +13,23 @@ use crate::user_model::history::{Diff, DiffList};
 
 impl<'a> UserModel<'a> {
     pub(super) fn apply_undo_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
+        if self.apply_undo_diffs(diff_list)? {
+            self.evaluate_if_not_paused();
+        }
+        Ok(())
+    }
+
+    /// Applies diff list
+    pub(super) fn apply_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
+        if self.apply_diffs(diff_list)? {
+            self.evaluate_if_not_paused();
+        }
+        Ok(())
+    }
+
+    /// Undoes the diffs in the list, last first, without evaluating.
+    /// Returns whether the model needs an evaluation.
+    pub(super) fn apply_undo_diffs(&mut self, diff_list: &DiffList) -> Result<bool, String> {
         let mut needs_evaluation = false;
         for diff in diff_list.iter().rev() {
             match diff {
@@ -643,14 +660,12 @@ impl<'a> UserModel<'a> {
                 }
             }
         }
-        if needs_evaluation {
-            self.evaluate_if_not_paused();
-        }
-        Ok(())
+        Ok(needs_evaluation)
     }
 
-    /// Applies diff list
-    pub(super) fn apply_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
+    /// Applies the diffs in the list without evaluating.
+    /// Returns whether the model needs an evaluation.
+    pub(super) fn apply_diffs(&mut self, diff_list: &DiffList) -> Result<bool, String> {
         let mut needs_evaluation = false;
         for diff in diff_list {
             match diff {
@@ -1095,9 +1110,6 @@ impl<'a> UserModel<'a> {
             }
         }
 
-        if needs_evaluation {
-            self.evaluate_if_not_paused();
-        }
-        Ok(())
+        Ok(needs_evaluation)
     }
 }
