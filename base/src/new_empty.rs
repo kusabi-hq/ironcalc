@@ -56,6 +56,7 @@ impl<'a> Model<'a> {
             show_grid_lines: true,
             conditional_formatting: vec![],
             links: HashMap::new(),
+            kept_xml: Default::default(),
         }
     }
 
@@ -645,6 +646,7 @@ impl<'a> Model<'a> {
             },
             tables: HashMap::new(),
             theme: Default::default(),
+            kept_xml: Default::default(),
         };
         let parsed_formulas = Vec::new();
         let worksheets = &workbook.worksheets;

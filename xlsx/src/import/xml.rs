@@ -122,10 +122,70 @@ impl XmlNode {
         Descendants { stack: vec![self] }
     }
 
+    /// Writes the element back as SpreadsheetML, to keep a part of a file that is not
+    /// modeled. Elements are written without a prefix, in the default namespace, so only
+    /// elements of the main namespace come back right. Attributes in another namespace
+    /// are dropped (`r:id`, `xr:uid`, ...), except `xml:space`. `skip` names child
+    /// elements to leave out.
+    pub(crate) fn to_xml(&self, skip: &[&str]) -> String {
+        let mut xml = String::new();
+        self.write_xml(&mut xml, skip);
+        xml
+    }
+
+    fn write_xml(&self, xml: &mut String, skip: &[&str]) {
+        xml.push('<');
+        xml.push_str(&self.name);
+        for attribute in &self.attributes {
+            let name = match attribute.namespace.as_deref() {
+                None => attribute.name.clone(),
+                Some(XML_NAMESPACE) => format!("xml:{}", attribute.name),
+                Some(_) => continue,
+            };
+            xml.push(' ');
+            xml.push_str(&name);
+            xml.push_str("=\"");
+            escape_into(xml, &attribute.value, true);
+            xml.push('"');
+        }
+        let children: Vec<&XmlNode> = self
+            .children
+            .iter()
+            .filter(|child| !skip.contains(&child.name.as_str()))
+            .collect();
+        if children.is_empty() && !self.has_text {
+            xml.push_str("/>");
+            return;
+        }
+        xml.push('>');
+        escape_into(xml, &self.text, false);
+        for child in children {
+            child.write_xml(xml, &[]);
+        }
+        xml.push_str("</");
+        xml.push_str(&self.name);
+        xml.push('>');
+    }
+
     /// The first child element with the local name `name`.
     #[cfg(test)]
     pub(crate) fn child(&self, name: &str) -> Option<&XmlNode> {
         self.children.iter().find(|n| n.has_tag_name(name))
+    }
+}
+
+fn escape_into(xml: &mut String, text: &str, attribute: bool) {
+    for c in text.chars() {
+        match c {
+            '&' => xml.push_str("&amp;"),
+            '<' => xml.push_str("&lt;"),
+            '>' => xml.push_str("&gt;"),
+            '"' if attribute => xml.push_str("&quot;"),
+            '\n' if attribute => xml.push_str("&#10;"),
+            '\t' if attribute => xml.push_str("&#9;"),
+            '\r' => xml.push_str("&#13;"),
+            c => xml.push(c),
+        }
     }
 }
 
@@ -346,6 +406,21 @@ mod tests {
         assert_eq!(link.attribute("id"), Some("plain"));
         assert_eq!(link.attribute_ns("urn:r", "id"), Some("rId1"));
         assert_eq!(link.attribute_ns("urn:x", "id"), None);
+    }
+
+    #[test]
+    fn written_back() {
+        let root = parse(
+            r#"<ws xmlns="urn:m" xmlns:r="urn:r" xmlns:xr="urn:xr"><pageSetup orientation="landscape" r:id="rId1"/><dataValidations count="1"><dataValidation type="list" sqref="A1:A3" xr:uid="{1}"><formula1>"a,b&amp;c"</formula1></dataValidation></dataValidations><p xml:space="preserve"> x </p><q a="&quot;&lt;"/></ws>"#,
+        );
+        assert_eq!(
+            root.to_xml(&["p", "q"]),
+            r#"<ws><pageSetup orientation="landscape"/><dataValidations count="1"><dataValidation type="list" sqref="A1:A3"><formula1>"a,b&amp;c"</formula1></dataValidation></dataValidations></ws>"#
+        );
+        let p = root.child("p").unwrap();
+        assert_eq!(p.to_xml(&[]), r#"<p xml:space="preserve"> x </p>"#);
+        let q = root.child("q").unwrap();
+        assert_eq!(q.to_xml(&[]), r#"<q a="&quot;&lt;"/>"#);
     }
 
     #[test]

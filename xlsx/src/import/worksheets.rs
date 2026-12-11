@@ -19,7 +19,7 @@ use ironcalc_base::{
     },
     types::{
         ArrayKind, Cell, Col, Color, Comment, DefinedName, Dxf, FormulaValue, Link, MergedCell,
-        SheetState, SpillValue, Table, Theme, Worksheet,
+        SheetState, SpillValue, Table, Theme, Worksheet, WorksheetKeptXml,
     },
 };
 use thiserror::Error;
@@ -44,6 +44,7 @@ pub(crate) struct Sheet {
 pub(crate) struct WorkbookXML {
     pub(crate) worksheets: Vec<Sheet>,
     pub(crate) defined_names: Vec<DefinedName>,
+    pub(crate) kept_xml: ironcalc_base::types::WorkbookKeptXml,
 }
 
 pub(crate) struct Relationship {
@@ -969,8 +970,8 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     let links = load_hyperlinks(ws, &settings.hyperlink_rels)?;
 
     let conditional_formatting = load_conditional_formatting(ws, theme, dxfs)?;
-    // pageSetup
-    // <pageSetup orientation="portrait" r:id="rId1"/>
+
+    let kept_xml = load_kept_xml(ws);
 
     Ok(Worksheet {
         dimension,
@@ -989,7 +990,37 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         show_grid_lines: sheet_view.show_grid_lines,
         conditional_formatting,
         links,
+        kept_xml,
     })
+}
+
+/// The elements of the worksheet IronCalc does not use, to write them back
+fn load_kept_xml(ws: &XmlNode) -> WorksheetKeptXml {
+    let element = |name: &str| -> Option<String> {
+        ws.children()
+            .find(|n| n.has_tag_name(name))
+            .map(|n| n.to_xml(&[]))
+    };
+    // The tab colour is the worksheet's colour. A `sheetPr` with nothing else is not kept.
+    let sheet_pr = ws
+        .children()
+        .find(|n| n.has_tag_name("sheetPr"))
+        .map(|n| n.to_xml(&["tabColor"]))
+        .filter(|xml| xml != "<sheetPr/>");
+    WorksheetKeptXml {
+        sheet_pr,
+        sheet_format_pr: element("sheetFormatPr"),
+        sheet_protection: element("sheetProtection"),
+        phonetic_pr: element("phoneticPr"),
+        data_validations: element("dataValidations"),
+        print_options: element("printOptions"),
+        page_margins: element("pageMargins"),
+        // Its relationship to the printer settings is dropped: they are not kept
+        page_setup: element("pageSetup"),
+        header_footer: element("headerFooter"),
+        row_breaks: element("rowBreaks"),
+        col_breaks: element("colBreaks"),
+    }
 }
 
 pub(super) fn load_sheets<R: Read + std::io::Seek>(
