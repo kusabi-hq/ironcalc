@@ -258,6 +258,27 @@ pub enum Node {
     EmptyArgKind,
 }
 
+/// The message of the parse error of a reference to another workbook, like `[1]Sheet1!A1`.
+/// External references are not supported: such a formula evaluates to `#REF!`, as in a
+/// spreadsheet that can't reach the other workbook.
+pub(crate) const EXTERNAL_REFERENCE_ERROR: &str = "External references are not supported";
+
+/// Whether the formula has a reference to another workbook (`[1]Sheet1!A1`, `[Book.xlsx]Sheet1!A1`
+/// or `[1]!Name`) at `position`, the character after the opening bracket
+fn is_external_reference(formula: &str, position: usize) -> bool {
+    let rest: String = formula.chars().skip(position).collect();
+    let Some((book, rest)) = rest.split_once(']') else {
+        return false;
+    };
+    if book.is_empty() || book.contains(['[', '!', '\'']) {
+        return false;
+    }
+    let Some((sheet, _)) = rest.split_once('!') else {
+        return false;
+    };
+    !sheet.contains(|c: char| c.is_whitespace() || "+-*/^&=<>(),;:\"{}".contains(c))
+}
+
 #[derive(Clone)]
 pub struct Parser<'a> {
     lexer: lexer::Lexer<'a>,
@@ -1125,12 +1146,21 @@ impl<'a> Parser<'a> {
                 position: 0,
                 message: format!("Unexpected token: '{next_token:?}'"),
             },
-            TokenType::LeftBracket => Node::ParseErrorKind {
-                formula: self.lexer.get_formula(),
-                expecting: vec![ExpectedTokens::Other],
-                position: 0,
-                message: "Unexpected token: '['".to_string(),
-            },
+            TokenType::LeftBracket => {
+                let formula = self.lexer.get_formula();
+                let position = self.lexer.get_position() as usize;
+                let message = if is_external_reference(&formula, position) {
+                    EXTERNAL_REFERENCE_ERROR.to_string()
+                } else {
+                    "Unexpected token: '['".to_string()
+                };
+                Node::ParseErrorKind {
+                    formula,
+                    expecting: vec![ExpectedTokens::Other],
+                    position: 0,
+                    message,
+                }
+            }
             TokenType::StructuredReference {
                 table_name,
                 specifier,

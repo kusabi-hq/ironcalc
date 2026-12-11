@@ -433,3 +433,49 @@ fn theme_tints_keep_every_digit() {
     assert_eq!(a2.font.color, Color::Theme(1, -0.0499893185216834));
     fs::remove_file(temp_file_name).unwrap();
 }
+
+#[test]
+fn unknown_function_is_saved_as_a_plain_formula() {
+    let mut model = new_empty_model();
+    model
+        .set_user_input(0, 1, 1, "=FOOBAR(1)".to_string())
+        .unwrap();
+    model.evaluate();
+    let temp_file_name = "temp_file_test_unknown_function.xlsx";
+    save_to_xlsx(&model, temp_file_name).unwrap();
+
+    let file = fs::File::open(temp_file_name).unwrap();
+    let mut archive = zip::ZipArchive::new(file).unwrap();
+    let mut sheet_xml = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet_xml,
+    )
+    .unwrap();
+    drop(archive);
+    fs::remove_file(temp_file_name).unwrap();
+    // A plain formula: no array formula and no cell metadata (cm="1")
+    let a1 = r#"<c r="A1" t="e"><f>"#;
+    assert!(sheet_xml.contains(a1), "{sheet_xml}");
+    assert!(!sheet_xml.contains("cm="), "{sheet_xml}");
+    assert!(!sheet_xml.contains(r#"t="array""#), "{sheet_xml}");
+}
+
+#[test]
+fn cached_external_reference_stays_ref_error() {
+    // link_test.xlsx: Sheet1!B21 is =[1]Sheet1!A1, cached #REF!
+    let mut model = load_from_xlsx("tests/link_test.xlsx", "en", "UTC", "en").unwrap();
+    assert_eq!(
+        model.get_formatted_cell_value(0, 21, 2).unwrap(),
+        "#REF!".to_string()
+    );
+    model.evaluate();
+    assert_eq!(
+        model.get_formatted_cell_value(0, 21, 2).unwrap(),
+        "#REF!".to_string()
+    );
+    assert_eq!(
+        model.get_cell_formula(0, 21, 2).unwrap(),
+        Some("=[1]Sheet1!A1".to_string())
+    );
+}

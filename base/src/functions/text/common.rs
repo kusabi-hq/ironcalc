@@ -12,9 +12,83 @@ use crate::{
         text::util::{substitute, text_after, text_before, Case},
         util::from_wildcard_to_regex,
     },
+    locale::Locale,
     model::Model,
     number_format::to_precision,
 };
+
+/// TEXT's format code is written with the locale's decimal and group separators
+/// (`"#.##0,00"` in German). Returns it with the `.` and `,` the formatter expects.
+///
+/// Quoted text, escaped characters and bracketed sections are left as they are,
+/// and so is a date or time format, where `.` and `,` are literal characters.
+fn format_code_from_locale(format_code: &str, locale: &Locale) -> String {
+    let symbols = &locale.numbers.symbols;
+    let mut decimal = symbols.decimal.chars();
+    let mut group = symbols.group.chars();
+    let (decimal, group) = match (decimal.next(), decimal.next(), group.next(), group.next()) {
+        (Some(d), None, Some(g), None) => (d, g),
+        _ => return format_code.to_string(),
+    };
+    if decimal == '.' && group == ',' {
+        return format_code.to_string();
+    }
+    // Walks the format code; `f` is called for every character outside quotes,
+    // brackets and escapes and returns what replaces it
+    let walk = |f: &mut dyn FnMut(char) -> char| -> String {
+        let mut result = String::with_capacity(format_code.len());
+        let mut chars = format_code.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => {
+                    result.push(c);
+                    for c in chars.by_ref() {
+                        result.push(c);
+                        if c == '"' {
+                            break;
+                        }
+                    }
+                }
+                '[' => {
+                    result.push(c);
+                    for c in chars.by_ref() {
+                        result.push(c);
+                        if c == ']' {
+                            break;
+                        }
+                    }
+                }
+                '\\' | '_' | '*' => {
+                    result.push(c);
+                    if let Some(c) = chars.next() {
+                        result.push(c);
+                    }
+                }
+                _ => result.push(f(c)),
+            }
+        }
+        result
+    };
+    let mut is_date = false;
+    walk(&mut |c| {
+        if matches!(c.to_ascii_lowercase(), 'd' | 'm' | 'y' | 'h' | 's') {
+            is_date = true;
+        }
+        c
+    });
+    if is_date {
+        return format_code.to_string();
+    }
+    walk(&mut |c| {
+        if c == decimal {
+            '.'
+        } else if c == group {
+            ','
+        } else {
+            c
+        }
+    })
+}
 
 /// An argument of a text function that works element by element (LEFT, MID,
 /// EXACT, FIND, ...): a single scalar value or a 2-D array of values.
@@ -385,7 +459,7 @@ impl<'a> Model<'a> {
         match value_result {
             CalcResult::Array(arr) => {
                 let format_code = match self.get_string(&args[1], cell) {
-                    Ok(s) => s,
+                    Ok(s) => format_code_from_locale(&s, self.locale),
                     // An error in every element; the ones that already are
                     // an error keep theirs.
                     Err(e) => {
@@ -432,7 +506,7 @@ impl<'a> Model<'a> {
                 // The format comes before the value is looked at: an error in
                 // it is the result, whatever the value, as for an array
                 let format_code = match self.get_string(&args[1], cell) {
-                    Ok(s) => s,
+                    Ok(s) => format_code_from_locale(&s, self.locale),
                     Err(s) => return s,
                 };
                 let value = match other {
