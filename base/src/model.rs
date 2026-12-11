@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::vec::Vec;
 
 use crate::arithmetic::power;
-use crate::expressions::parser::static_analysis::run_static_analysis_on_node;
+use crate::expressions::parser::static_analysis::{
+    replace_unknown_function_calls, run_static_analysis_on_node,
+};
 use crate::{
     calc_result::{CalcResult, Range},
     cell::CellValue,
@@ -20,7 +22,7 @@ use crate::{
             stringify::{
                 rename_defined_name_in_node, to_english_string, to_localized_string, to_rc_format,
             },
-            ArrayNode, CompletionContext, NamedVariable, Node, Parser,
+            ArrayNode, CompletionContext, NamedVariable, Node, Parser, EXTERNAL_REFERENCE_ERROR,
         },
         token::{get_error_by_name, Error, OpProduct, OpSum, OpUnary},
         types::*,
@@ -853,7 +855,11 @@ impl<'a> Model<'a> {
             ParseErrorKind {
                 formula, message, ..
             } => CalcResult::new_error(
-                Error::ERROR,
+                if message == EXTERNAL_REFERENCE_ERROR {
+                    Error::REF
+                } else {
+                    Error::ERROR
+                },
                 cell,
                 format!("Error parsing {formula}: {message}"),
             ),
@@ -2816,7 +2822,23 @@ impl<'a> Model<'a> {
             }
         }
         let static_result = run_static_analysis_on_node(&parsed_formula);
-        let is_dynamic = !matches!(static_result, StaticResult::Scalar);
+        let is_dynamic = match static_result {
+            StaticResult::Scalar => false,
+            // A call to an unknown function evaluates to #NAME?: it doesn't make the formula
+            // dynamic. Calls to defined names (LAMBDAs) might spill.
+            StaticResult::Unknown => {
+                let mut node = parsed_formula.clone();
+                let is_defined_name = |name: &str| {
+                    let name = name.to_lowercase();
+                    self.parsed_defined_names
+                        .contains_key(&(Some(sheet), name.clone()))
+                        || self.parsed_defined_names.contains_key(&(None, name))
+                };
+                !replace_unknown_function_calls(&mut node, &is_defined_name)
+                    || !matches!(run_static_analysis_on_node(&node), StaticResult::Scalar)
+            }
+            _ => true,
+        };
 
         let formula_index = self.shared_formula_index(sheet, parsed_formula, static_result)?;
         let worksheet = self.workbook.worksheet_mut(sheet)?;

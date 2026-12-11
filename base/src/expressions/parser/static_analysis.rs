@@ -297,6 +297,54 @@ pub enum StaticResult {
     // what if the dimensions are unknown but bounded?
 }
 
+/// Replaces every call to a function that is neither built in nor a defined name
+/// (`is_defined_name` tells) with a `#NAME?` error, which is what such a call evaluates to.
+/// Returns true if a call was replaced.
+///
+/// A call to an unknown function is a scalar: it can't spill. Calls bound by LET or LAMBDA
+/// are replaced too, which doesn't change the analysis, since LET and LAMBDA are `Unknown`.
+pub(crate) fn replace_unknown_function_calls(
+    node: &mut Node,
+    is_defined_name: &dyn Fn(&str) -> bool,
+) -> bool {
+    match node {
+        Node::NamedFunctionKind { name, args, .. } => {
+            if is_defined_name(name) {
+                let mut replaced = false;
+                for arg in args {
+                    replaced |= replace_unknown_function_calls(arg, is_defined_name);
+                }
+                replaced
+            } else {
+                *node = Node::ErrorKind(crate::expressions::token::Error::NAME);
+                true
+            }
+        }
+        Node::UnaryKind { right: child, .. }
+        | Node::ImplicitIntersection { child, .. }
+        | Node::SpillRangeOperator { child } => {
+            replace_unknown_function_calls(child, is_defined_name)
+        }
+        Node::OpRangeKind { left, right }
+        | Node::OpConcatenateKind { left, right }
+        | Node::OpSumKind { left, right, .. }
+        | Node::OpProductKind { left, right, .. }
+        | Node::OpPowerKind { left, right }
+        | Node::CompareKind { left, right, .. } => {
+            let replaced = replace_unknown_function_calls(left, is_defined_name);
+            replace_unknown_function_calls(right, is_defined_name) || replaced
+        }
+        Node::FunctionKind { args, .. } => {
+            let mut replaced = false;
+            for arg in args {
+                replaced |= replace_unknown_function_calls(arg, is_defined_name);
+            }
+            replaced
+        }
+        _ => false,
+    }
+}
+
 fn static_analysis_op_nodes(left: &Node, right: &Node) -> StaticResult {
     let lhs = run_static_analysis_on_node(left);
     let rhs = run_static_analysis_on_node(right);
