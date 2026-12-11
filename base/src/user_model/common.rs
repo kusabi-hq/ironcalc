@@ -401,8 +401,10 @@ impl<'a> UserModel<'a> {
     /// see [Model::evaluate_changes]. If nothing is known to have changed, everything is.
     pub fn evaluate(&mut self) {
         match std::mem::take(&mut self.pending) {
-            Pending::Areas(areas) => self.model.evaluate_changes(&areas),
-            Pending::Nothing | Pending::Full => self.model.evaluate(),
+            Pending::Areas(areas) => {
+                self.model.evaluate_changes(&areas);
+            }
+            Pending::Nothing | Pending::Full => self.model.evaluate_all_with_dependencies(),
         }
     }
 

@@ -427,8 +427,6 @@ pub(crate) struct Evaluation {
     /// In an incremental pass, the formula cells to evaluate. Any other
     /// formula cell counts as evaluated.
     pub(crate) dirty: Option<HashSet<CellKey, KeyBuild>>,
-    /// Number of evaluations that were incremental. For tests.
-    pub(crate) incremental_evaluations: u32,
 }
 
 /// How deep the recursion may go when nobody has said otherwise, in formulas
@@ -481,7 +479,6 @@ impl Default for Evaluation {
             unwinding: false,
             dependencies: None,
             dirty: None,
-            incremental_evaluations: 0,
         }
     }
 }
@@ -518,9 +515,11 @@ impl<'a> Model<'a> {
     /// See also [Model::evaluate_changes], which evaluates only what a change
     /// can affect.
     pub fn evaluate(&mut self) {
-        // Anything may have changed since the dependency graph was built.
-        self.evaluation.dependencies = None;
         self.evaluate_all();
+        // Anything may have changed since the dependency graph was built
+        if self.evaluation.dependencies.is_some() {
+            self.evaluation.dependencies = Some(self.build_dependencies());
+        }
     }
 
     /// Evaluates every formula, keeping the dependency graph.
@@ -867,7 +866,10 @@ impl<'a> Model<'a> {
             // Outside a pass there is no driver, so the anchor is simply
             // evaluated now.
             (ArrayKind::Dynamic, None) => {
-                if self.evaluation.in_pass {
+                // In an incremental pass there is no order of anchors to
+                // learn: the anchor runs now, and a conflict it finds
+                // abandons the pass for a full evaluation.
+                if self.evaluation.in_pass && self.evaluation.dirty.is_none() {
                     // Inside a pass the driver has always set the root.
                     let reader = self.evaluation.root.unwrap_or(anchor_reference);
                     self.evaluation.restart = Some(Restart::StaleRead {
