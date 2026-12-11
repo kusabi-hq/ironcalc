@@ -303,3 +303,95 @@ fn clear_history() {
     assert!(!model.can_redo());
     assert_eq!(model.get_formatted_cell_value(0, 1, 1).unwrap(), "1");
 }
+
+fn value(model: &UserModel, row: i32, column: i32) -> String {
+    model.get_formatted_cell_value(0, row, column).unwrap()
+}
+
+/// A model where B1 = A1*2, B2 = A2*2, and B9 = A9*2 is made stale on purpose:
+/// only an incremental evaluation leaves B9 as it is.
+fn model_with_stale_cell() -> UserModel<'static> {
+    let mut model = UserModel::from_model(new_empty_model());
+    model.set_user_input(0, 1, 1, "1").unwrap();
+    model.set_user_input(0, 1, 2, "=A1*2").unwrap();
+    model.set_user_input(0, 2, 1, "2").unwrap();
+    model.set_user_input(0, 2, 2, "=A2*2").unwrap();
+    model.set_user_input(0, 9, 1, "3").unwrap();
+    model.set_user_input(0, 9, 2, "=A9*2").unwrap();
+    model.evaluate();
+    assert_eq!(value(&model, 9, 2), "6");
+    // Changed behind the model's back: nothing tells it that B9 is out of date
+    model
+        .model
+        .set_user_input(0, 9, 1, "100".to_string())
+        .unwrap();
+    model
+}
+
+#[test]
+fn group_of_edits_evaluates_incrementally_once() {
+    let mut model = model_with_stale_cell();
+    model.begin_group();
+    model.set_user_input(0, 1, 1, "10").unwrap();
+    model.set_user_input(0, 2, 1, "20").unwrap();
+    // Evaluation is paused until the group ends
+    assert_eq!(value(&model, 1, 2), "2");
+    assert_eq!(value(&model, 2, 2), "4");
+    model.end_group().unwrap();
+
+    assert_eq!(value(&model, 1, 2), "20");
+    assert_eq!(value(&model, 2, 2), "40");
+    // Only what depends on the changed cells was evaluated
+    assert_eq!(value(&model, 9, 2), "6");
+    assert_eq!(model.undo_len(), 7);
+
+    model.undo().unwrap();
+    assert_eq!(value(&model, 1, 2), "2");
+    assert_eq!(value(&model, 2, 2), "4");
+    assert_eq!(value(&model, 9, 2), "6");
+    model.redo().unwrap();
+    assert_eq!(value(&model, 1, 2), "20");
+    assert_eq!(value(&model, 2, 2), "40");
+    assert_eq!(value(&model, 9, 2), "6");
+}
+
+#[test]
+fn undo_external_diffs_of_a_group_restores_values_incrementally() {
+    let mut model = model_with_stale_cell();
+    let _ = model.flush_send_queue();
+    model.begin_group();
+    model.set_user_input(0, 1, 1, "10").unwrap();
+    model.set_user_input(0, 2, 1, "20").unwrap();
+    model.end_group().unwrap();
+    let step = model.flush_send_queue();
+    assert_eq!(value(&model, 1, 2), "20");
+    assert_eq!(value(&model, 2, 2), "40");
+
+    model.undo_external_diffs(&step).unwrap();
+    assert_eq!(value(&model, 1, 2), "2");
+    assert_eq!(value(&model, 2, 2), "4");
+    assert_eq!(value(&model, 9, 2), "6");
+
+    model.apply_external_diffs(&step).unwrap();
+    assert_eq!(value(&model, 1, 2), "20");
+    assert_eq!(value(&model, 2, 2), "40");
+    assert_eq!(value(&model, 9, 2), "6");
+}
+
+#[test]
+fn group_with_no_history_still_fills_the_send_queue_and_evaluates_incrementally() {
+    let mut model = model_with_stale_cell();
+    let _ = model.flush_send_queue();
+    model.set_history_limit(Some(0));
+    model.begin_group();
+    model.set_user_input(0, 1, 1, "10").unwrap();
+    model.set_user_input(0, 2, 1, "20").unwrap();
+    model.end_group().unwrap();
+    assert_eq!(model.undo_len(), 0);
+    assert_eq!(value(&model, 1, 2), "20");
+    assert_eq!(value(&model, 9, 2), "6");
+    let step = model.flush_send_queue();
+    model.undo_external_diffs(&step).unwrap();
+    assert_eq!(value(&model, 1, 2), "2");
+    assert_eq!(value(&model, 2, 2), "4");
+}
