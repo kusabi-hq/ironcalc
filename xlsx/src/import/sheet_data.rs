@@ -19,8 +19,8 @@ use crate::error::XlsxError;
 use super::shared_strings::SharedStringTable;
 use super::util::parse_bool_with_default;
 use super::worksheets::{
-    find_or_add_formula, from_a1_to_rc, get_cell_from_excel, parse_cell_reference, parse_range,
-    CellArrayKind,
+    find_or_add_formula, formula_template, from_a1_to_rc, get_cell_from_excel,
+    parse_cell_reference, parse_range, CellArrayKind,
 };
 use super::xml::{attribute_value_of, reference_of, XmlNode, XmlTreeBuilder};
 use quick_xml::XmlVersion;
@@ -138,6 +138,10 @@ struct SheetDataReader<'a, 'p> {
     shared_formulas: Vec<String>,
     /// Where each formula is among `shared_formulas`, see `find_or_add_formula`.
     formula_lookup: HashMap<String, i32>,
+    /// The index of each normal formula read so far, by its template (see
+    /// `formula_template`): the same formula down a column is parsed once.
+    template_lookup: HashMap<String, i32>,
+    template_buffer: String,
     /// From the shared formula index in Excel (`si`) to the index in IronCalc.
     index_map: HashMap<i32, i32>,
     /// Cells covered by an array formula, with the anchor cell of the formula.
@@ -473,7 +477,8 @@ impl SheetDataReader<'_, '_> {
                 formula_type = "hint-volatile";
             }
             let formula_text = formula.text.unwrap_or_default();
-            let context = format!("{}!{}", self.sheet_name, cell.reference);
+            // Only needed to parse a formula
+            let context = || format!("{}!{}", self.sheet_name, cell.reference);
             match formula_type {
                 "shared" => {
                     let si = formula
@@ -483,7 +488,8 @@ impl SheetDataReader<'_, '_> {
                     match formula.reference {
                         Some(_) => {
                             // It's the anchor cell. We do not use the ref attribute in IronCalc
-                            let formula = from_a1_to_rc(formula_text, self.parser, context, false)?;
+                            let formula =
+                                from_a1_to_rc(formula_text, self.parser, context(), false)?;
                             match self.index_map.get(&si) {
                                 Some(index) => {
                                     // The index for that formula already exists meaning we bumped into a daughter cell first:
@@ -568,7 +574,7 @@ impl SheetDataReader<'_, '_> {
                         array_kind =
                             CellArrayKind::ArrayFormula(column2 - column1 + 1, row2 - row1 + 1);
                     }
-                    let formula = from_a1_to_rc(formula_text, self.parser, context, true)?;
+                    let formula = from_a1_to_rc(formula_text, self.parser, context(), true)?;
                     formula_index = find_or_add_formula(
                         formula,
                         &mut self.shared_formulas,
@@ -577,12 +583,28 @@ impl SheetDataReader<'_, '_> {
                 }
                 "normal" => {
                     // Its a cell with a simple formula
-                    let formula = from_a1_to_rc(formula_text, self.parser, context, false)?;
-                    formula_index = find_or_add_formula(
-                        formula,
-                        &mut self.shared_formulas,
-                        &mut self.formula_lookup,
+                    let has_template = formula_template(
+                        &formula_text,
+                        r_index,
+                        column_index,
+                        &mut self.template_buffer,
                     );
+                    match self.template_lookup.get(&self.template_buffer) {
+                        Some(index) if has_template => formula_index = *index,
+                        _ => {
+                            let formula =
+                                from_a1_to_rc(formula_text, self.parser, context(), false)?;
+                            formula_index = find_or_add_formula(
+                                formula,
+                                &mut self.shared_formulas,
+                                &mut self.formula_lookup,
+                            );
+                            if has_template {
+                                self.template_lookup
+                                    .insert(self.template_buffer.clone(), formula_index);
+                            }
+                        }
+                    }
                 }
                 "hint-volatile" => {}
                 _ => {
@@ -635,6 +657,8 @@ pub(super) fn read_sheet_data<R: BufRead>(
         rows: Vec::new(),
         shared_formulas: Vec::new(),
         formula_lookup: HashMap::new(),
+        template_lookup: HashMap::new(),
+        template_buffer: String::new(),
         index_map: HashMap::new(),
         array_cell: HashMap::new(),
         stack: Vec::new(),
