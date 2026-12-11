@@ -120,6 +120,50 @@ pub struct Workbook {
     pub metadata: Metadata,
     pub tables: HashMap<String, Table>,
     pub theme: Theme,
+    /// Parts of the workbook IronCalc does not use, kept to be written back
+    pub kept_xml: WorkbookKeptXml,
+}
+
+/// Elements of the workbook part (`xl/workbook.xml`) that IronCalc reads but does not use,
+/// kept as they came so that a saved file still has them. Each is a whole SpreadsheetML
+/// element, `None` if the file did not have it.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Default)]
+pub struct WorkbookKeptXml {
+    /// `<workbookProtection>`
+    pub workbook_protection: Option<String>,
+}
+
+/// Elements of a worksheet part that IronCalc reads but does not use, kept as they came so
+/// that a saved file still has them. Each is a whole SpreadsheetML element, `None` if the
+/// file did not have it.
+///
+/// They are not updated when rows or columns are inserted, deleted or moved: a data
+/// validation keeps the cells it was read with.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Default)]
+pub struct WorksheetKeptXml {
+    /// The attributes and children of `<sheetPr>` other than the tab colour, which is
+    /// [Worksheet::color], as a whole `<sheetPr>` element
+    pub sheet_pr: Option<String>,
+    /// `<sheetFormatPr>`: default sizes and outline levels
+    pub sheet_format_pr: Option<String>,
+    /// `<sheetProtection>`
+    pub sheet_protection: Option<String>,
+    /// `<phoneticPr>`
+    pub phonetic_pr: Option<String>,
+    /// `<dataValidations>`
+    pub data_validations: Option<String>,
+    /// `<printOptions>`
+    pub print_options: Option<String>,
+    /// `<pageMargins>`
+    pub page_margins: Option<String>,
+    /// `<pageSetup>`, without the relationship to the printer settings, which are not kept
+    pub page_setup: Option<String>,
+    /// `<headerFooter>`
+    pub header_footer: Option<String>,
+    /// `<rowBreaks>`
+    pub row_breaks: Option<String>,
+    /// `<colBreaks>`
+    pub col_breaks: Option<String>,
 }
 
 /// A defined name. The `sheet_id` is the sheet index in case the name is local
@@ -237,6 +281,8 @@ pub struct Worksheet {
     pub conditional_formatting: Vec<ConditionalFormatting>,
     /// Hyperlinks in the worksheet, keyed by (row, column) of the cell they are attached to
     pub links: HashMap<(i32, i32), Link>,
+    /// Parts of the worksheet IronCalc does not use, kept to be written back
+    pub kept_xml: WorksheetKeptXml,
 }
 
 /// Internal representation of Excel's sheet_data

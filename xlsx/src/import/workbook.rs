@@ -1,7 +1,7 @@
 use std::io::{BufReader, Read};
 
 use super::xml::XmlNode;
-use ironcalc_base::types::{DefinedName, SheetState};
+use ironcalc_base::types::{DefinedName, SheetState, WorkbookKeptXml};
 
 use crate::error::XlsxError;
 
@@ -69,8 +69,15 @@ pub(super) fn load_workbook<R: Read + std::io::Seek>(
         })
     }
     // read the relationships file
+    let workbook_protection = doc
+        .children()
+        .find(|n| n.has_tag_name("workbookProtection"))
+        .map(|n| n.to_xml(&[]));
     Ok(WorkbookXML {
         worksheets: sheets,
         defined_names,
+        kept_xml: WorkbookKeptXml {
+            workbook_protection,
+        },
     })
 }

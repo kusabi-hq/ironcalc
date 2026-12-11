@@ -433,3 +433,120 @@ fn theme_tints_keep_every_digit() {
     assert_eq!(a2.font.color, Color::Theme(1, -0.0499893185216834));
     fs::remove_file(temp_file_name).unwrap();
 }
+
+fn read_part(file_name: &str, part: &str) -> Option<String> {
+    let file = fs::File::open(file_name).unwrap();
+    let mut archive = zip::ZipArchive::new(file).unwrap();
+    let mut text = String::new();
+    let mut entry = archive.by_name(part).ok()?;
+    std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+    Some(text)
+}
+
+#[test]
+fn comments_and_tables_are_saved() {
+    let model = load_from_xlsx("tests/example.xlsx", "en", "UTC", "en").unwrap();
+    let temp_file_name = "temp_file_test_comments_and_tables.xlsx";
+    save_to_xlsx(&model, temp_file_name).unwrap();
+    let model2 = load_from_xlsx(temp_file_name, "en", "UTC", "en").unwrap();
+
+    let commented: Vec<usize> = model
+        .workbook
+        .worksheets
+        .iter()
+        .enumerate()
+        .filter(|(_, ws)| !ws.comments.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!commented.is_empty());
+    for (worksheet, worksheet2) in model
+        .workbook
+        .worksheets
+        .iter()
+        .zip(&model2.workbook.worksheets)
+    {
+        assert_eq!(worksheet.comments, worksheet2.comments);
+        assert_eq!(worksheet.kept_xml, worksheet2.kept_xml);
+    }
+    assert!(!model.workbook.tables.is_empty());
+    assert_eq!(model.workbook.tables, model2.workbook.tables);
+
+    let content_types = read_part(temp_file_name, "[Content_Types].xml").unwrap();
+    assert!(content_types.contains(r#"<Default Extension="vml""#));
+    assert!(content_types.contains("/xl/comments1.xml"));
+    assert!(content_types.contains("/xl/tables/table1.xml"));
+    let vml = read_part(temp_file_name, "xl/drawings/vmlDrawing1.vml").unwrap();
+    assert!(vml.contains(r#"ObjectType="Note""#));
+    let sheet_index = commented[0] + 1;
+    let sheet = read_part(
+        temp_file_name,
+        &format!("xl/worksheets/sheet{sheet_index}.xml"),
+    )
+    .unwrap();
+    assert!(sheet.contains("<legacyDrawing r:id="));
+    let rels = read_part(
+        temp_file_name,
+        &format!("xl/worksheets/_rels/sheet{sheet_index}.xml.rels"),
+    )
+    .unwrap();
+    assert!(rels.contains("../drawings/vmlDrawing1.vml"));
+    fs::remove_file(temp_file_name).unwrap();
+}
+
+#[test]
+fn kept_xml_is_written_in_schema_order() {
+    let mut model = new_empty_model();
+    model.set_user_input(0, 1, 1, "1".to_string()).unwrap();
+    let worksheet = &mut model.workbook.worksheets[0];
+    worksheet.color = Color::Theme(5, -0.25);
+    let kept = &mut worksheet.kept_xml;
+    kept.sheet_pr = Some(r#"<sheetPr><outlinePr summaryBelow="0"/></sheetPr>"#.to_string());
+    kept.sheet_format_pr =
+        Some(r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="1"/>"#.to_string());
+    kept.sheet_protection = Some(r#"<sheetProtection sheet="1"/>"#.to_string());
+    kept.data_validations = Some(
+        r#"<dataValidations count="1"><dataValidation type="list" sqref="A1"><formula1>"a,b"</formula1></dataValidation></dataValidations>"#
+            .to_string(),
+    );
+    kept.page_margins = Some(
+        r#"<pageMargins left="1" right="1" top="1" bottom="1" header="0.5" footer="0.5"/>"#
+            .to_string(),
+    );
+    kept.page_setup = Some(r#"<pageSetup orientation="landscape"/>"#.to_string());
+    kept.header_footer =
+        Some("<headerFooter><oddHeader>&amp;CTitle</oddHeader></headerFooter>".to_string());
+    model.workbook.kept_xml.workbook_protection =
+        Some(r#"<workbookProtection lockStructure="1"/>"#.to_string());
+
+    let temp_file_name = "temp_file_test_kept_xml.xlsx";
+    save_to_xlsx(&model, temp_file_name).unwrap();
+    let sheet = read_part(temp_file_name, "xl/worksheets/sheet1.xml").unwrap();
+    let workbook = read_part(temp_file_name, "xl/workbook.xml").unwrap();
+    let model2 = load_from_xlsx(temp_file_name, "en", "UTC", "en").unwrap();
+    fs::remove_file(temp_file_name).unwrap();
+
+    assert!(sheet.contains(
+        r#"<sheetPr><tabColor theme="5" tint="-0.25"/><outlinePr summaryBelow="0"/></sheetPr>"#
+    ));
+    let order = [
+        "<sheetPr>",
+        "<dimension",
+        "<sheetFormatPr",
+        "<sheetData",
+        "<sheetProtection",
+        "<dataValidations",
+        "<pageMargins",
+        "<pageSetup",
+        "<headerFooter",
+    ];
+    let positions: Vec<usize> = order.iter().map(|tag| sheet.find(tag).unwrap()).collect();
+    assert!(positions.windows(2).all(|w| w[0] < w[1]), "{sheet}");
+    assert!(workbook.find("<workbookProtection").unwrap() < workbook.find("<bookViews").unwrap());
+
+    assert_eq!(
+        model2.workbook.worksheets[0].kept_xml,
+        model.workbook.worksheets[0].kept_xml
+    );
+    assert_eq!(model2.workbook.worksheets[0].color, Color::Theme(5, -0.25));
+    assert_eq!(model2.workbook.kept_xml, model.workbook.kept_xml);
+}
