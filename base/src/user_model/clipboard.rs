@@ -25,9 +25,11 @@ const PARTIAL_MERGE_PASTE_ERROR: &str =
 /// Data for the clipboard
 pub type ClipboardData = HashMap<i32, HashMap<i32, ClipboardCell>>;
 
+/// A range of cells: first row, first column, last row, last column
 pub type ClipboardTuple = (i32, i32, i32, i32);
 
-#[derive(Serialize, Deserialize)]
+/// A copied cell: its content (a formula as typed in the source), its style and its link
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ClipboardCell {
     text: String,
     is_spill: bool,
@@ -38,12 +40,58 @@ pub struct ClipboardCell {
     link: Option<Link>,
 }
 
-#[derive(Serialize, Deserialize)]
+/// A copy of an area made by [UserModel::copy_to_clipboard], to paste with
+/// [UserModel::paste_clipboard]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Clipboard {
     pub(crate) csv: String,
     pub(crate) data: ClipboardData,
     pub(crate) sheet: u32,
     pub(crate) range: (i32, i32, i32, i32),
+}
+
+impl ClipboardCell {
+    /// The content of the cell, as [UserModel::get_cell_content] gives it
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The style of the cell
+    pub fn style(&self) -> &Style {
+        &self.style
+    }
+
+    /// The link attached to the cell, if any
+    pub fn link(&self) -> Option<&Link> {
+        self.link.as_ref()
+    }
+
+    /// Whether the cell is part of the spill of an array formula
+    pub fn is_spill(&self) -> bool {
+        self.is_spill
+    }
+}
+
+impl Clipboard {
+    /// The copied values as text, tab separated, one line per row
+    pub fn csv(&self) -> &str {
+        &self.csv
+    }
+
+    /// The copied cells by row and column
+    pub fn data(&self) -> &ClipboardData {
+        &self.data
+    }
+
+    /// The sheet the cells were copied from
+    pub fn sheet(&self) -> u32 {
+        self.sheet
+    }
+
+    /// The copied range: first row, first column, last row, last column
+    pub fn range(&self) -> ClipboardTuple {
+        self.range
+    }
 }
 
 impl<'a> UserModel<'a> {
@@ -182,6 +230,32 @@ impl<'a> UserModel<'a> {
             sheet,
             range: (row_start, column_start, row_end, column_end),
         })
+    }
+
+    /// Pastes a copy made by [UserModel::copy_to_clipboard] at the selected cell, as one undo step.
+    ///
+    /// Formulas are moved as Excel does (relative references follow the paste) and styles,
+    /// links and merged cells come with them. With `is_cut` the source cells are cleared and
+    /// references to them follow the cells.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use ironcalc_base::UserModel;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut model = UserModel::new_empty("model", "en", "UTC", "en")?;
+    /// model.set_user_input(0, 1, 1, "1")?;
+    /// model.set_user_input(0, 1, 2, "=A1*2")?;
+    /// model.set_selected_cell(1, 2)?;
+    /// let clipboard = model.copy_to_clipboard()?;
+    /// model.set_selected_cell(2, 2)?;
+    /// model.paste_clipboard(&clipboard, false)?;
+    /// assert_eq!(model.get_cell_content(0, 2, 2)?, "=A2*2");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn paste_clipboard(&mut self, clipboard: &Clipboard, is_cut: bool) -> Result<(), String> {
+        self.paste_from_clipboard(clipboard.sheet, clipboard.range, &clipboard.data, is_cut)
     }
 
     /// Paste text that we copied
