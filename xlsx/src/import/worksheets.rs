@@ -443,6 +443,137 @@ pub(super) fn from_a1_to_rc(
     Ok(to_rc_format(&t))
 }
 
+/// Writes into `template` the formula with every cell reference made relative to
+/// the cell at (`row`, `column`): `A5*2` in B5 and `A6*2` in B6 give the same
+/// template. Two formulas with the same template have the same R1C1 form, so
+/// the template stands in for it as a key and a sheet that repeats a formula
+/// down a column parses it once. Returns false when the formula has something
+/// the scan cannot be sure about (a whole row or column range, a reference to
+/// another workbook); the caller then parses it.
+///
+/// A reference is a run of letters and digits that reads as one (`$B$7`,
+/// `xfd12`), not followed by `(` (a function such as LOG10) or `!` (a sheet).
+/// Quoted text, quoted sheet names and brackets are copied as they are.
+pub(super) fn formula_template(
+    formula: &str,
+    row: i32,
+    column: i32,
+    template: &mut String,
+) -> bool {
+    use std::fmt::Write;
+    template.clear();
+    let is_name_char =
+        |c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '\\';
+    let mut chars = formula.char_indices().peekable();
+    let mut previous: Option<char> = None;
+    while let Some((start, c)) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                // Quoted text or sheet name; a doubled quote is an escaped one
+                template.push(c);
+                while let Some((_, d)) = chars.next() {
+                    template.push(d);
+                    if d == c {
+                        if chars.peek().map(|&(_, e)| e) == Some(c) {
+                            chars.next();
+                            template.push(c);
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                previous = Some(c);
+            }
+            '[' => return false,
+            c if is_name_char(c) => {
+                let mut end = start + c.len_utf8();
+                while let Some(&(i, d)) = chars.peek() {
+                    if !is_name_char(d) {
+                        break;
+                    }
+                    end = i + d.len_utf8();
+                    chars.next();
+                }
+                let token = &formula[start..end];
+                let next = chars.peek().map(|&(_, d)| d);
+                let is_range_part = next == Some(':') || previous == Some(':');
+                match split_reference(token) {
+                    Some((absolute_column, ref_column, absolute_row, ref_row))
+                        if next != Some('(') && next != Some('!') =>
+                    {
+                        // Writing to a String does not fail
+                        let _ = if absolute_column {
+                            write!(template, "C{ref_column}")
+                        } else {
+                            write!(template, "C[{}]", ref_column - column)
+                        };
+                        let _ = if absolute_row {
+                            write!(template, "R{ref_row}")
+                        } else {
+                            write!(template, "R[{}]", ref_row - row)
+                        };
+                    }
+                    _ => {
+                        // A whole row or column (A:A, 1:3) is relative too
+                        if is_range_part && is_row_or_column(token) {
+                            return false;
+                        }
+                        template.push_str(token);
+                    }
+                }
+                previous = token.chars().last();
+            }
+            c => {
+                template.push(c);
+                previous = Some(c);
+            }
+        }
+    }
+    true
+}
+
+/// `$A$1` → (true, 1, true, 1), `b7` → (false, 2, false, 7)
+fn split_reference(token: &str) -> Option<(bool, i32, bool, i32)> {
+    let bytes = token.as_bytes();
+    let mut i = 0;
+    let absolute_column = bytes.first() == Some(&b'$');
+    if absolute_column {
+        i += 1;
+    }
+    let letters_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    let letters = &token[letters_start..i];
+    if letters.is_empty() || letters.len() > 3 {
+        return None;
+    }
+    let absolute_row = bytes.get(i) == Some(&b'$');
+    if absolute_row {
+        i += 1;
+    }
+    let digits = &token[i..];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || digits.starts_with('0') {
+        return None;
+    }
+    let column = letters.bytes().fold(0i32, |n, b| {
+        n * 26 + (b.to_ascii_uppercase() - b'A' + 1) as i32
+    });
+    let row = digits.parse::<i32>().ok()?;
+    if !is_valid_column_number(column) || !is_valid_row(row) {
+        return None;
+    }
+    Some((absolute_column, column, absolute_row, row))
+}
+
+/// `A`, `$XFD`, `12`, `$3`: a column or a row of a whole-column or whole-row range
+fn is_row_or_column(token: &str) -> bool {
+    let token = token.trim_start_matches('$');
+    !token.is_empty()
+        && (token.bytes().all(|b| b.is_ascii_alphabetic()) && token.len() <= 3
+            || token.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The index of a formula among the shared formulas of the sheet being read,
 /// adding it to them if it is new. `lookup` maps each formula to its index, so
 /// that a sheet with many different formulas is not searched from the start
@@ -1073,8 +1204,63 @@ mod tests {
     use crate::import::xml::XmlNode;
 
     use crate::import::worksheets::{
-        get_default_column_width, load_columns, load_hyperlinks, parse_cell_number, parse_reference,
+        formula_template, from_a1_to_rc, get_default_column_width, load_columns, load_hyperlinks,
+        parse_cell_number, parse_reference,
     };
+
+    fn template(formula: &str, row: i32, column: i32) -> Option<String> {
+        let mut template = String::new();
+        formula_template(formula, row, column, &mut template).then_some(template)
+    }
+
+    fn rc(formula: &str, row: i32, column: i32) -> String {
+        let worksheets = vec![
+            "Sheet1".to_string(),
+            "My Sheet".to_string(),
+            "AB12".to_string(),
+        ];
+        let mut parser = ironcalc_base::expressions::parser::new_parser_english(
+            worksheets,
+            vec![],
+            HashMap::new(),
+        );
+        let context = format!(
+            "Sheet1!{}{row}",
+            ironcalc_base::expressions::utils::number_to_column(column).unwrap()
+        );
+        from_a1_to_rc(formula.to_string(), &mut parser, context, false).unwrap()
+    }
+
+    #[test]
+    fn formula_templates() {
+        // (formula in B5, the same formula in D9): same template, same R1C1 form
+        let same = [
+            ("A5*2", "C9*2"),
+            ("$A$1*B5", "$A$1*D9"),
+            ("A$1+$A5", "C$1+$A9"),
+            ("SUM(A5:E5)", "SUM(C9:G9)"),
+            ("IF(A5>50000,\"A5\",\"lo\")", "IF(C9>50000,\"A5\",\"lo\")"),
+            ("LOG10(A5)", "LOG10(C9)"),
+            ("'My Sheet'!A5+Sheet1!a5", "'My Sheet'!C9+Sheet1!c9"),
+            ("AB12!A5", "AB12!C9"),
+            ("'it''s'!A5&\"x\"\"A5\"", "'it''s'!C9&\"x\"\"A5\""),
+        ];
+        for (b5, d9) in same {
+            let t1 = template(b5, 5, 2).unwrap();
+            let t2 = template(d9, 9, 4).unwrap();
+            assert_eq!(t1, t2, "{b5} / {d9}");
+            assert_eq!(rc(b5, 5, 2), rc(d9, 9, 4), "{b5} / {d9}");
+        }
+        // Different formulas, different templates
+        assert_ne!(template("A5*2", 5, 2), template("A6*2", 5, 2));
+        assert_ne!(template("LOG10(A5)", 5, 2), template("LOG11(A5)", 6, 2));
+        assert_ne!(template("A5", 5, 2), template("$A5", 5, 2));
+        // Whole rows and columns and other workbooks are left to the parser
+        assert_eq!(template("SUM(A:A)", 5, 2), None);
+        assert_eq!(template("SUM($3:5)", 5, 2), None);
+        assert_eq!(template("[1]Sheet1!A1", 5, 2), None);
+        assert_eq!(template("Table1[Col]", 5, 2), None);
+    }
 
     #[test]
     fn cell_numbers_are_finite() {
