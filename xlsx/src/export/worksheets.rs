@@ -34,10 +34,11 @@ use ironcalc_base::{
         types::CellReferenceRC,
         utils::number_to_column,
     },
-    types::{ArrayKind, Cell, FormulaValue, Link, SpillValue, Worksheet},
+    types::{ArrayKind, Cell, Color, FormulaValue, Link, SpillValue, Worksheet},
 };
 
 use crate::export::conditional_formatting::get_conditional_formatting_xml;
+use crate::export::sheet_parts::{get_parts_sections, SheetParts};
 
 use super::{escape::escape_xml, xml_constants::XML_DECLARATION};
 
@@ -127,7 +128,7 @@ fn get_tooltip_attribute(tooltip: &Option<String>) -> String {
 
 /// The rels part of the worksheet (`xl/worksheets/_rels/sheetN.xml.rels`) holding one
 /// relationship per external link, or `None` if the worksheet has no external links.
-pub(crate) fn get_worksheet_xml_rels(worksheet: &Worksheet) -> Option<String> {
+pub(crate) fn get_worksheet_xml_rels(worksheet: &Worksheet, parts: &SheetParts) -> Option<String> {
     let mut relationships_str: Vec<String> = vec![];
     let mut rel_id = 0;
     for (_, link) in get_sorted_links(worksheet) {
@@ -139,6 +140,7 @@ pub(crate) fn get_worksheet_xml_rels(worksheet: &Worksheet) -> Option<String> {
             ));
         }
     }
+    relationships_str.extend(parts.relationships());
     if relationships_str.is_empty() {
         return None;
     }
@@ -146,6 +148,29 @@ pub(crate) fn get_worksheet_xml_rels(worksheet: &Worksheet) -> Option<String> {
         "{XML_DECLARATION}\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{}</Relationships>",
         relationships_str.join("")
     ))
+}
+
+/// `<sheetPr>`: what was read, with the tab colour of the worksheet
+fn get_sheet_pr(worksheet: &Worksheet) -> String {
+    let tab_color = match &worksheet.color {
+        Color::Rgb(rgb) => format!("<tabColor rgb=\"FF{}\"/>", rgb.trim_start_matches('#')),
+        Color::Theme(theme, tint) if *tint == 0.0 => format!("<tabColor theme=\"{theme}\"/>"),
+        Color::Theme(theme, tint) => format!("<tabColor theme=\"{theme}\" tint=\"{tint}\"/>"),
+        Color::None => String::new(),
+    };
+    match &worksheet.kept_xml.sheet_pr {
+        None if tab_color.is_empty() => String::new(),
+        None => format!("<sheetPr>{tab_color}</sheetPr>"),
+        Some(sheet_pr) if tab_color.is_empty() => sheet_pr.clone(),
+        Some(sheet_pr) => match sheet_pr.strip_suffix("/>") {
+            Some(start) => format!("{start}>{tab_color}</sheetPr>"),
+            None => match sheet_pr.find('>') {
+                // The tab colour is the first child
+                Some(end) => format!("{}{tab_color}{}", &sheet_pr[..=end], &sheet_pr[end + 1..]),
+                None => sheet_pr.clone(),
+            },
+        },
+    }
 }
 
 fn get_formula_attribute(
@@ -185,6 +210,7 @@ pub(crate) fn get_worksheet_xml(
     parsed_formulas: &[(std::sync::Arc<Node>, StaticResult)],
     dimension: &str,
     is_sheet_selected: bool,
+    parts: &SheetParts,
 ) -> String {
     let mut sheet_data_str: Vec<String> = vec![];
     let mut cols_str: Vec<String> = vec![];
@@ -671,22 +697,50 @@ pub(crate) fn get_worksheet_xml(
 
     let hyperlinks_section = get_hyperlinks_section(worksheet);
 
+    let (legacy_drawing, table_parts) = get_parts_sections(worksheet, parts);
+    let kept = &worksheet.kept_xml;
+    let kept_xml = |element: &Option<String>| element.clone().unwrap_or_default();
+    let sheet_pr = get_sheet_pr(worksheet);
+    let sheet_format_pr = kept_xml(&kept.sheet_format_pr);
+    let sheet_protection = kept_xml(&kept.sheet_protection);
+    let phonetic_pr = kept_xml(&kept.phonetic_pr);
+    let data_validations = kept_xml(&kept.data_validations);
+    let print_options = kept_xml(&kept.print_options);
+    let page_margins = kept_xml(&kept.page_margins);
+    let page_setup = kept_xml(&kept.page_setup);
+    let header_footer = kept_xml(&kept.header_footer);
+    let row_breaks = kept_xml(&kept.row_breaks);
+    let col_breaks = kept_xml(&kept.col_breaks);
+
     format!(
         "{XML_DECLARATION}\
 <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+  {sheet_pr}\
   <dimension ref=\"{dimension}\"/>\
   <sheetViews>\
     <sheetView workbookViewId=\"0\"{show_grid_lines}{tab_selected}>\
         {pane}\
     </sheetView>\
   </sheetViews>\
+  {sheet_format_pr}\
   {cols}\
   <sheetData>\
   {sheet_data}\
   </sheetData>\
+  {sheet_protection}\
   {merge_cells_section}\
+  {phonetic_pr}\
   {cf_sections}\
+  {data_validations}\
   {hyperlinks_section}\
+  {print_options}\
+  {page_margins}\
+  {page_setup}\
+  {header_footer}\
+  {row_breaks}\
+  {col_breaks}\
+  {legacy_drawing}\
+  {table_parts}\
   {cf_ext_lst}\
 </worksheet>"
     )
