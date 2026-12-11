@@ -421,6 +421,12 @@ pub(crate) struct Evaluation {
     /// restart, the cells stay on `stack`, still `Evaluating`, to be run again
     /// from the top once the recursion has unwound.
     pub(crate) unwinding: bool,
+    /// The dependency graph, built by the first incremental evaluation after
+    /// a full one. See `crate::dependencies`.
+    pub(crate) dependencies: Option<crate::dependencies::Dependencies>,
+    /// In an incremental pass, the formula cells to evaluate. Any other
+    /// formula cell counts as evaluated.
+    pub(crate) dirty: Option<HashSet<CellKey, KeyBuild>>,
 }
 
 /// How deep the recursion may go when nobody has said otherwise, in formulas
@@ -471,6 +477,8 @@ impl Default for Evaluation {
             max_stack: DEFAULT_MAX_STACK,
             stack_base: 0,
             unwinding: false,
+            dependencies: None,
+            dirty: None,
         }
     }
 }
@@ -503,7 +511,19 @@ impl<'a> Model<'a> {
     /// circular; see there for why the loop ends. A marked anchor stores
     /// `#CIRC!` and keeps no spill cells: its stale cells are dropped when it
     /// is marked, so there is nothing of it to read or to contradict.
+    ///
+    /// See also [Model::evaluate_changes], which evaluates only what a change
+    /// can affect.
     pub fn evaluate(&mut self) {
+        self.evaluate_all();
+        // Anything may have changed since the dependency graph was built
+        if self.evaluation.dependencies.is_some() {
+            self.evaluation.dependencies = Some(self.build_dependencies());
+        }
+    }
+
+    /// Evaluates every formula, keeping the dependency graph.
+    pub(crate) fn evaluate_all(&mut self) {
         self.sync_anchor_order();
         // Every pass starts from the same sheet: what an abandoned pass wrote
         // is undone. This is what makes a pass a function of the anchor order.
@@ -717,6 +737,44 @@ impl<'a> Model<'a> {
         restart
     }
 
+    /// An incremental pass: evaluates the `dirty` formula cells, every other
+    /// formula cell counting as evaluated. Returns false if the pass had to be
+    /// abandoned; the caller then evaluates everything.
+    pub(crate) fn run_incremental_pass(&mut self, dirty: HashSet<CellKey, KeyBuild>) -> bool {
+        let state = &mut self.evaluation;
+        state.cells.clear();
+        state.stack.clear();
+        state.seen.clear();
+        state.seen_ranges.clear();
+        state.restart = None;
+        state.depth = 0;
+        state.unwinding = false;
+        state.circular.clear();
+        state.in_pass = true;
+        self.clear_variable_stack();
+        self.clear_lambdas();
+
+        // Natural order, so that the work does not depend on the hasher
+        let mut roots: Vec<CellKey> = dirty.iter().copied().collect();
+        roots.sort_unstable();
+        self.evaluation.dirty = Some(dirty);
+        let mut completed = true;
+        for (sheet, row, column) in roots {
+            let cell = CellReferenceIndex { sheet, row, column };
+            self.evaluation.root = Some(cell);
+            self.evaluate_cell(cell);
+            if self.evaluation.restart.is_some() {
+                self.evaluation.restart = None;
+                completed = false;
+                break;
+            }
+        }
+        self.evaluation.dirty = None;
+        self.evaluation.in_pass = false;
+        self.evaluation.root = None;
+        completed
+    }
+
     /// The value of a cell, evaluating it first if it is a formula that has
     /// not been evaluated in this pass. Reads are performed on behalf of the
     /// cell on top of the stack.
@@ -781,6 +839,10 @@ impl<'a> Model<'a> {
             return CalcResult::EmptyCell;
         };
         let anchor_state = self.evaluation.cells.get(&key(anchor_reference)).copied();
+        if anchor_state.is_none() && !self.is_dirty(key(anchor_reference)) {
+            // An incremental pass, and the anchor holds what it wrote last.
+            return self.stored_value(cell_reference);
+        }
         match (kind, anchor_state) {
             // Written by the anchor in this pass.
             (_, Some(CellState::Evaluated)) => self.stored_value(cell_reference),
@@ -804,7 +866,10 @@ impl<'a> Model<'a> {
             // Outside a pass there is no driver, so the anchor is simply
             // evaluated now.
             (ArrayKind::Dynamic, None) => {
-                if self.evaluation.in_pass {
+                // In an incremental pass there is no order of anchors to
+                // learn: the anchor runs now, and a conflict it finds
+                // abandons the pass for a full evaluation.
+                if self.evaluation.in_pass && self.evaluation.dirty.is_none() {
                     // Inside a pass the driver has always set the root.
                     let reader = self.evaluation.root.unwrap_or(anchor_reference);
                     self.evaluation.restart = Some(Restart::StaleRead {
@@ -832,7 +897,12 @@ impl<'a> Model<'a> {
                 return circular_reference(cell_reference);
             }
             Some(CellState::Evaluated) => return self.stored_value(cell_reference),
-            None => {}
+            None => {
+                if !self.is_dirty(key) {
+                    // An incremental pass, and the cell holds its value.
+                    return self.stored_value(cell_reference);
+                }
+            }
         }
         self.evaluation.cells.insert(key, CellState::Evaluating);
         // Everything above this length is this cell and what it needs.
@@ -862,6 +932,14 @@ impl<'a> Model<'a> {
             return CalcResult::EmptyCell;
         }
         self.stored_value(cell_reference)
+    }
+
+    /// False only in an incremental pass, for a cell that is not to be evaluated.
+    fn is_dirty(&self, key: CellKey) -> bool {
+        match &self.evaluation.dirty {
+            Some(dirty) => dirty.contains(&key),
+            None => true,
+        }
     }
 
     /// Whether the recursion has gone as deep as it is allowed to, in formulas

@@ -25,6 +25,7 @@ use crate::user_model::history::{
 };
 
 use super::border_utils::is_max_border;
+use super::recalc::Pending;
 use super::ui::WorkbookView;
 
 #[derive(Serialize, Deserialize)]
@@ -217,6 +218,8 @@ pub struct UserModel<'a> {
     send_queue: Vec<QueueDiffs>,
     pause_evaluation: bool,
     group: Group,
+    /// What changed since the last evaluation
+    pending: Pending,
     /// What the user is looking at: selected sheet, selection and scroll
     /// position of each sheet, window size. Runtime state only: it is not
     /// part of the workbook and is not serialized.
@@ -270,6 +273,7 @@ impl<'a> UserModel<'a> {
             send_queue: vec![],
             pause_evaluation: false,
             group: Group::default(),
+            pending: Pending::Full,
             view: WorkbookView::default(),
         }
     }
@@ -291,6 +295,7 @@ impl<'a> UserModel<'a> {
             send_queue: vec![],
             pause_evaluation: false,
             group: Group::default(),
+            pending: Pending::Full,
             view: WorkbookView::default(),
         })
     }
@@ -307,6 +312,7 @@ impl<'a> UserModel<'a> {
             send_queue: vec![],
             pause_evaluation: false,
             group: Group::default(),
+            pending: Pending::Full,
             view: WorkbookView::default(),
         })
     }
@@ -414,7 +420,7 @@ impl<'a> UserModel<'a> {
         let diff_list = std::mem::take(&mut self.group.diffs);
         self.pause_evaluation = self.group.was_paused;
         if !diff_list.is_empty() {
-            self.push_diff_list(diff_list);
+            self.record_diff_list(diff_list);
         }
         self.evaluate_if_not_paused();
         Ok(())
@@ -525,8 +531,16 @@ impl<'a> UserModel<'a> {
     /// See also:
     /// * [Model::evaluate]
     /// * [UserModel::pause_evaluation]
+    ///
+    /// Only the formulas that the changes since the last evaluation can affect are evaluated,
+    /// see [Model::evaluate_changes]. If nothing is known to have changed, everything is.
     pub fn evaluate(&mut self) {
-        self.model.evaluate()
+        match std::mem::take(&mut self.pending) {
+            Pending::Areas(areas) => {
+                self.model.evaluate_changes(&areas);
+            }
+            Pending::Nothing | Pending::Full => self.model.evaluate_all_with_dependencies(),
+        }
     }
 
     /// Returns the list of pending diffs and removes them from the queue
@@ -645,8 +659,6 @@ impl<'a> UserModel<'a> {
         }];
         self.set_user_input_with_link_diffs(sheet, row, column, value.to_string(), &mut diff_list)?;
 
-        self.evaluate_if_not_paused();
-
         let style = self.model.get_style_for_cell(sheet, row, column)?;
 
         let line_count = value.split('\n').count() as f64;
@@ -666,6 +678,7 @@ impl<'a> UserModel<'a> {
         }
 
         self.push_diff_list(diff_list);
+        self.evaluate_if_not_paused();
         Ok(())
     }
 
@@ -2464,10 +2477,16 @@ impl<'a> UserModel<'a> {
     }
 
     pub(crate) fn push_diff_list(&mut self, mut diff_list: DiffList) {
+        self.pending.note(&diff_list);
         if self.group.depth > 0 {
             self.group.diffs.append(&mut diff_list);
             return;
         }
+        self.record_diff_list(diff_list);
+    }
+
+    /// Puts the diffs in the history and the send queue. They must have been noted already.
+    fn record_diff_list(&mut self, diff_list: DiffList) {
         if self.history.limit == Some(0) {
             // No history is kept: avoid cloning the list
             self.history.push(vec![]);
@@ -2493,8 +2512,13 @@ impl<'a> UserModel<'a> {
 
     pub(super) fn evaluate_if_not_paused(&mut self) {
         if !self.pause_evaluation {
-            self.model.evaluate();
+            self.evaluate();
         }
+    }
+
+    /// Takes note of the cells that applying or undoing `diff_list` changes
+    pub(super) fn note_changes(&mut self, diff_list: &DiffList) {
+        self.pending.note(diff_list);
     }
 }
 

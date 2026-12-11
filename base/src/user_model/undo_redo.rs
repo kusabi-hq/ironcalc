@@ -30,6 +30,7 @@ impl<'a> UserModel<'a> {
     /// Undoes the diffs in the list, last first, without evaluating.
     /// Returns whether the model needs an evaluation.
     pub(super) fn apply_undo_diffs(&mut self, diff_list: &DiffList) -> Result<bool, String> {
+        self.note_changes(diff_list);
         let mut needs_evaluation = false;
         for diff in diff_list.iter().rev() {
             match diff {
@@ -666,6 +667,7 @@ impl<'a> UserModel<'a> {
     /// Applies the diffs in the list without evaluating.
     /// Returns whether the model needs an evaluation.
     pub(super) fn apply_diffs(&mut self, diff_list: &DiffList) -> Result<bool, String> {
+        self.note_changes(diff_list);
         let mut needs_evaluation = false;
         for diff in diff_list {
             match diff {
