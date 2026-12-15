@@ -6,6 +6,7 @@ use std::{collections::HashMap, fmt::Debug};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    actions::FormulaRewrites,
     cf_types::ExtendedStyle,
     constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
@@ -62,6 +63,18 @@ pub enum BorderType {
 pub struct BorderArea {
     pub(crate) item: BorderItem,
     pub(crate) r#type: BorderType,
+}
+
+/// Adds to `diff_list` the diff that lets undo restore the formulas that
+/// inserting or deleting rows or columns rewrote. It has to come before the
+/// structural diff itself.
+fn push_formula_rewrites(diff_list: &mut Vec<Diff>, rewrites: FormulaRewrites) {
+    if !rewrites.is_empty() {
+        diff_list.push(Diff::RestoreFormulas {
+            cells: rewrites.cells,
+            names: rewrites.names,
+        });
+    }
 }
 
 fn boolean(value: &str) -> Result<bool, String> {
@@ -1262,9 +1275,10 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.insert_rows(sheet, row, row_count)?;
+        let rewrites = self.model.insert_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::InsertRows {
             sheet,
             row,
@@ -1294,9 +1308,12 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.insert_columns(sheet, column, column_count)?;
+        let rewrites = self
+            .model
+            .insert_columns_tracked(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::InsertColumns {
             sheet,
             column,
@@ -1359,10 +1376,11 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.delete_rows(sheet, row, row_count)?;
+        let rewrites = self.model.delete_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
         diff_list.extend(link_diffs);
+        push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::DeleteRows {
             sheet,
             row,
@@ -1439,10 +1457,13 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.delete_columns(sheet, column, column_count)?;
+        let rewrites = self
+            .model
+            .delete_columns_tracked(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
         diff_list.extend(link_diffs);
+        push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::DeleteColumns {
             sheet,
             column,

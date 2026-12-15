@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use bitcode::{Decode, Encode};
 
 use crate::{
+    actions::{CellFormulaRewrite, NameFormulaRewrite},
     cf_types::CfRule,
     types::{
         Cell, Col, Color, Link, MergedCell, Row, SheetState, Style, StyleIncludes, Theme, Worksheet,
@@ -314,6 +315,20 @@ pub(crate) enum Diff {
         sheet: u32,
         old_value: Vec<MergedCell>,
         new_value: Vec<MergedCell>,
+    },
+    /// The formulas (in cells and in defined names) that inserting or deleting
+    /// rows or columns rewrote, with their text before. It sits right before the
+    /// `InsertRows`, `DeleteRows`, `InsertColumns` or `DeleteColumns` diff it
+    /// belongs to, with the positions the cells had before that change. Undo
+    /// puts the old formulas back once the structural change is undone; applying
+    /// it does nothing, as replaying the structural change rewrites the formulas
+    /// again on its own.
+    ///
+    /// This variant is the last one of the enum so that the encoding of the
+    /// diffs queued by older versions is unchanged.
+    RestoreFormulas {
+        cells: Vec<CellFormulaRewrite>,
+        names: Vec<NameFormulaRewrite>,
     },
 }
 

@@ -4,6 +4,7 @@ use crate::cut_paste::cf_sqref_anchor;
 use crate::expressions::parser::stringify::{
     to_localized_string, to_string_displaced, DisplaceData,
 };
+use crate::expressions::parser::Node;
 use crate::expressions::parser::Parser as ExprParser;
 use crate::expressions::types::CellReferenceRC;
 use crate::expressions::utils;
@@ -11,6 +12,58 @@ use crate::language::get_default_language;
 use crate::locale::get_default_locale;
 use crate::model::{CellStructure, Model};
 use crate::types::{ArrayKind, Cell, Link, MergedCell, Worksheet};
+
+use bitcode::{Decode, Encode};
+
+/// A formula in a cell that a structural change rewrote, with its text before.
+/// The formula is in English (the internal form) and starts with `=`.
+#[derive(Clone, Encode, Decode)]
+pub(crate) struct CellFormulaRewrite {
+    pub(crate) sheet: u32,
+    pub(crate) row: i32,
+    pub(crate) column: i32,
+    pub(crate) old_formula: String,
+}
+
+/// The formula of a defined name that a structural change rewrote, with its text
+/// before, as stored in the workbook.
+#[derive(Clone, Encode, Decode)]
+pub(crate) struct NameFormulaRewrite {
+    pub(crate) name: String,
+    pub(crate) scope: Option<u32>,
+    pub(crate) old_formula: String,
+}
+
+/// Everything that inserting or deleting rows or columns rewrote in formulas.
+/// The positions are those before the change.
+#[derive(Default)]
+pub(crate) struct FormulaRewrites {
+    pub(crate) cells: Vec<CellFormulaRewrite>,
+    pub(crate) names: Vec<NameFormulaRewrite>,
+}
+
+impl FormulaRewrites {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.cells.is_empty() && self.names.is_empty()
+    }
+}
+
+/// Where a cell that is at (`row`, `column`) after `displace_data` was, before.
+fn position_before(displace_data: &DisplaceData, sheet: u32, row: i32, column: i32) -> (i32, i32) {
+    match displace_data {
+        DisplaceData::Row {
+            sheet: s,
+            row: start,
+            delta,
+        } if *s == sheet && row >= *start + (*delta).max(0) => (row - *delta, column),
+        DisplaceData::Column {
+            sheet: s,
+            column: start,
+            delta,
+        } if *s == sheet && column >= *start + (*delta).max(0) => (row, column - *delta),
+        _ => (row, column),
+    }
+}
 
 /// Applies `map` to the (row, column) key of every link in the worksheet, so
 /// that links follow their cells when rows or columns are inserted, deleted or
@@ -360,7 +413,7 @@ impl<'a> Model<'a> {
         row: i32,
         column: i32,
         displace_data: &DisplaceData,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         if let Some(f) = self
             .workbook
             .worksheet(sheet)?
@@ -386,20 +439,148 @@ impl<'a> Model<'a> {
                 self.language,
             );
             if formula != formula_displaced {
+                // The formula as it was, in the internal (English) form, so that
+                // the caller can record it for undo.
+                let old_formula = format!(
+                    "={}",
+                    to_localized_string(
+                        node,
+                        &cell_reference,
+                        get_default_locale(),
+                        get_default_language()
+                    )
+                );
                 self.update_cell_with_formula(sheet, row, column, format!("={formula_displaced}"))?;
+                return Ok(Some(old_formula));
             };
         }
-        Ok(())
+        Ok(None)
     }
     /// This function iterates over all cells in the model and shifts their formulas according to the displacement data.
     ///
     /// # Arguments
     ///
     /// * `displace_data` - A reference to `DisplaceData` describing the displacement's direction and magnitude.
-    fn displace_cells(&mut self, displace_data: &DisplaceData) -> Result<(), String> {
+    ///
+    /// Returns the formulas that changed, with their text before the change. Their
+    /// position is the one the cell has after the displacement.
+    fn displace_cells(
+        &mut self,
+        displace_data: &DisplaceData,
+    ) -> Result<Vec<CellFormulaRewrite>, String> {
         let cells = self.get_all_cells();
+        let mut rewrites = Vec::new();
         for cell in cells {
-            self.shift_cell_formula(cell.index, cell.row, cell.column, displace_data)?;
+            if let Some(old_formula) =
+                self.shift_cell_formula(cell.index, cell.row, cell.column, displace_data)?
+            {
+                rewrites.push(CellFormulaRewrite {
+                    sheet: cell.index,
+                    row: cell.row,
+                    column: cell.column,
+                    old_formula,
+                });
+            }
+        }
+        Ok(rewrites)
+    }
+
+    /// Displaces the references in the formulas of the defined names according to
+    /// `displace_data`. Returns the names that changed, with their formula before
+    /// the change.
+    fn displace_defined_names(
+        &mut self,
+        displace_data: &DisplaceData,
+    ) -> Result<Vec<NameFormulaRewrite>, String> {
+        let context = self.defined_name_context();
+        let mut rewrites = Vec::new();
+        for index in 0..self.workbook.defined_names.len() {
+            let defined_name = &self.workbook.defined_names[index];
+            let (name, sheet_id) = (defined_name.name.clone(), defined_name.sheet_id);
+            let old_formula = defined_name.formula.clone();
+            let has_equals = old_formula.trim().starts_with('=');
+            let body = old_formula.trim();
+            let body = body.strip_prefix('=').unwrap_or(body);
+            let node = self.parse_internal_formula(body, &context);
+            if matches!(node, Node::ParseErrorKind { .. }) {
+                continue;
+            }
+            let locale = get_default_locale();
+            let language = get_default_language();
+            let current = to_localized_string(&node, &context, locale, language);
+            let displaced = to_string_displaced(&node, &context, displace_data, locale, language);
+            if current == displaced {
+                continue;
+            }
+            let scope = match sheet_id {
+                Some(sheet_id) => self.get_sheet_index_by_sheet_id(sheet_id),
+                None => None,
+            };
+            rewrites.push(NameFormulaRewrite {
+                name,
+                scope,
+                old_formula,
+            });
+            self.workbook.defined_names[index].formula = if has_equals {
+                format!("={displaced}")
+            } else {
+                displaced
+            };
+        }
+        if !rewrites.is_empty() {
+            self.parsed_defined_names = std::collections::HashMap::new();
+            self.parse_defined_names();
+        }
+        Ok(rewrites)
+    }
+
+    /// Puts back the formulas that a structural change (insert or delete of rows
+    /// or columns) rewrote. The positions are those the cells have before the
+    /// change, so this is meant to run once the change has been undone.
+    pub(crate) fn restore_formulas(
+        &mut self,
+        cells: &[CellFormulaRewrite],
+        names: &[NameFormulaRewrite],
+    ) -> Result<(), String> {
+        if !names.is_empty() {
+            for rewrite in names {
+                let sheet_id = match rewrite.scope {
+                    Some(index) => Some(self.workbook.worksheet(index)?.sheet_id),
+                    None => None,
+                };
+                let name_upper = rewrite.name.to_uppercase();
+                for defined_name in self.workbook.defined_names.iter_mut() {
+                    if defined_name.name.to_uppercase() == name_upper
+                        && defined_name.sheet_id == sheet_id
+                    {
+                        defined_name.formula = rewrite.old_formula.clone();
+                    }
+                }
+            }
+            self.parsed_defined_names = std::collections::HashMap::new();
+            self.parse_defined_names();
+        }
+        if !cells.is_empty() {
+            // The formulas are stored in English
+            let locale = self.locale;
+            let language = self.language;
+            self.parser.set_locale(get_default_locale());
+            self.parser.set_language(get_default_language());
+            let mut result = Ok(());
+            for rewrite in cells {
+                result = self.update_cell_with_formula(
+                    rewrite.sheet,
+                    rewrite.row,
+                    rewrite.column,
+                    rewrite.old_formula.clone(),
+                );
+                if result.is_err() {
+                    break;
+                }
+            }
+            self.parser.set_locale(locale);
+            self.parser.set_language(language);
+            result?;
         }
         Ok(())
     }
@@ -615,6 +796,16 @@ impl<'a> Model<'a> {
         column: i32,
         column_count: i32,
     ) -> Result<(), String> {
+        self.insert_columns_tracked(sheet, column, column_count)?;
+        Ok(())
+    }
+
+    pub(crate) fn insert_columns_tracked(
+        &mut self,
+        sheet: u32,
+        column: i32,
+        column_count: i32,
+    ) -> Result<FormulaRewrites, String> {
         if column_count <= 0 {
             return Err("Cannot add a negative number of cells :)".to_string());
         }
@@ -687,7 +878,8 @@ impl<'a> Model<'a> {
             column,
             delta: column_count,
         };
-        self.displace_cells(&disp)?;
+        let cells = self.displace_cells(&disp)?;
+        let names = self.displace_defined_names(&disp)?;
         self.displace_cf_ranges(sheet, &disp);
 
         // In the list of columns:
@@ -717,7 +909,11 @@ impl<'a> Model<'a> {
 
         worksheet.cols = new_columns;
 
-        Ok(())
+        let mut cells = cells;
+        for cell in cells.iter_mut() {
+            (cell.row, cell.column) = position_before(&disp, cell.sheet, cell.row, cell.column);
+        }
+        Ok(FormulaRewrites { cells, names })
     }
 
     /// Deletes one or more columns from the model starting at the specified index.
@@ -733,6 +929,16 @@ impl<'a> Model<'a> {
         column: i32,
         column_count: i32,
     ) -> Result<(), String> {
+        self.delete_columns_tracked(sheet, column, column_count)?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_columns_tracked(
+        &mut self,
+        sheet: u32,
+        column: i32,
+        column_count: i32,
+    ) -> Result<FormulaRewrites, String> {
         if column_count <= 0 {
             return Err("Please use insert columns instead".to_string());
         }
@@ -816,7 +1022,8 @@ impl<'a> Model<'a> {
             column,
             delta: -column_count,
         };
-        self.displace_cells(&disp)?;
+        let cells = self.displace_cells(&disp)?;
+        let names = self.displace_defined_names(&disp)?;
         self.displace_cf_ranges(sheet, &disp);
         let worksheet = &mut self.workbook.worksheet_mut(sheet)?;
 
@@ -877,7 +1084,11 @@ impl<'a> Model<'a> {
         }
         worksheet.cols = new_columns;
 
-        Ok(())
+        let mut cells = cells;
+        for cell in cells.iter_mut() {
+            (cell.row, cell.column) = position_before(&disp, cell.sheet, cell.row, cell.column);
+        }
+        Ok(FormulaRewrites { cells, names })
     }
 
     // Returns true if inserting rows at `row` would not split any array formula.
@@ -1003,6 +1214,16 @@ impl<'a> Model<'a> {
     /// * `row` - The index at which the new rows should be inserted.
     /// * `row_count` - The number of rows to insert.
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
+        self.insert_rows_tracked(sheet, row, row_count)?;
+        Ok(())
+    }
+
+    pub(crate) fn insert_rows_tracked(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        row_count: i32,
+    ) -> Result<FormulaRewrites, String> {
         if row_count <= 0 {
             return Err("Cannot add a negative number of cells :)".to_string());
         }
@@ -1092,10 +1313,15 @@ impl<'a> Model<'a> {
             row,
             delta: row_count,
         };
-        self.displace_cells(&disp)?;
+        let cells = self.displace_cells(&disp)?;
+        let names = self.displace_defined_names(&disp)?;
         self.displace_cf_ranges(sheet, &disp);
 
-        Ok(())
+        let mut cells = cells;
+        for cell in cells.iter_mut() {
+            (cell.row, cell.column) = position_before(&disp, cell.sheet, cell.row, cell.column);
+        }
+        Ok(FormulaRewrites { cells, names })
     }
 
     /// Deletes one or more rows from the model starting at the specified index.
@@ -1106,6 +1332,16 @@ impl<'a> Model<'a> {
     /// * `row` - The index of the first row to delete.
     /// * `row_count` - The number of rows to delete.
     pub fn delete_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
+        self.delete_rows_tracked(sheet, row, row_count)?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_rows_tracked(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        row_count: i32,
+    ) -> Result<FormulaRewrites, String> {
         if row_count <= 0 {
             return Err("Please use insert rows instead".to_string());
         }
@@ -1201,9 +1437,14 @@ impl<'a> Model<'a> {
             row,
             delta: -row_count,
         };
-        self.displace_cells(&disp)?;
+        let cells = self.displace_cells(&disp)?;
+        let names = self.displace_defined_names(&disp)?;
         self.displace_cf_ranges(sheet, &disp);
-        Ok(())
+        let mut cells = cells;
+        for cell in cells.iter_mut() {
+            (cell.row, cell.column) = position_before(&disp, cell.sheet, cell.row, cell.column);
+        }
+        Ok(FormulaRewrites { cells, names })
     }
 
     // Inner column move: no boundary/can check, no spill reset.
