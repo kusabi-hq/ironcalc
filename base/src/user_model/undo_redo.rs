@@ -310,6 +310,10 @@ impl<'a> UserModel<'a> {
                         }
                     }
                 }
+                Diff::RestoreFormulas { cells, names } => {
+                    needs_evaluation = true;
+                    self.model.restore_formulas(cells, names)?;
+                }
                 Diff::SetFrozenRowsCount {
                     sheet,
                     new_value: _,
@@ -829,6 +833,8 @@ impl<'a> UserModel<'a> {
                     self.model.delete_columns(*sheet, *column, *count)?;
                     needs_evaluation = true;
                 }
+                // Replaying the structural change rewrites the formulas again
+                Diff::RestoreFormulas { .. } => {}
                 Diff::SetFrozenRowsCount {
                     sheet,
                     new_value,

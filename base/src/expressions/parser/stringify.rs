@@ -215,6 +215,90 @@ fn prefix_bound_variables(node: &mut Node, bound: &mut Vec<String>) {
     }
 }
 
+enum RangeShrink {
+    /// The displacement does not delete rows or columns of this range's sheet
+    Untouched,
+    /// The corners were rewritten in place; no further displacement applies
+    Shrunk,
+    /// Every row or column of the range is deleted
+    Deleted,
+}
+
+/// Maps the first and last index of a range after `count` indices starting at
+/// `start` are deleted. Returns `None` if the whole range is deleted.
+fn shrink_span(first: i32, last: i32, start: i32, count: i32) -> Option<(i32, i32)> {
+    let new_first = if first < start {
+        first
+    } else if first < start + count {
+        start
+    } else {
+        first - count
+    };
+    let new_last = if last < start {
+        last
+    } else if last < start + count {
+        start - 1
+    } else {
+        last - count
+    };
+    if new_last < new_first {
+        None
+    } else {
+        Some((new_first, new_last))
+    }
+}
+
+/// Deleting rows or columns shrinks the ranges that overlap them (Excel does the
+/// same). `corners` holds the `(first, first_is_absolute, last, last_is_absolute)`
+/// of the rows and of the columns of the range, as stored (relative ones are
+/// offsets from `context`).
+fn shrink_range_on_delete(
+    context: &CellReferenceRC,
+    displace_data: &DisplaceData,
+    sheet_index: u32,
+    corners: [(&mut i32, bool, &mut i32, bool); 2],
+    full_row: bool,
+    full_column: bool,
+) -> RangeShrink {
+    let (sheet, start, delta, is_row, anchor) = match displace_data {
+        DisplaceData::Row { sheet, row, delta } if !full_row => {
+            (*sheet, *row, *delta, true, context.row)
+        }
+        DisplaceData::Column {
+            sheet,
+            column,
+            delta,
+        } if !full_column => (*sheet, *column, *delta, false, context.column),
+        _ => return RangeShrink::Untouched,
+    };
+    if sheet != sheet_index || delta >= 0 {
+        return RangeShrink::Untouched;
+    }
+    let [rows, columns] = corners;
+    let (first, first_abs, last, last_abs) = if is_row { rows } else { columns };
+    let abs_first = if first_abs { *first } else { *first + anchor };
+    let abs_last = if last_abs { *last } else { *last + anchor };
+    if abs_first > abs_last {
+        return RangeShrink::Untouched;
+    }
+    match shrink_span(abs_first, abs_last, start, -delta) {
+        None => RangeShrink::Deleted,
+        Some((new_first, new_last)) => {
+            *first = if first_abs {
+                new_first
+            } else {
+                new_first - anchor
+            };
+            *last = if last_abs {
+                new_last
+            } else {
+                new_last - anchor
+            };
+            RangeShrink::Shrunk
+        }
+    }
+}
+
 pub fn to_string_displaced(
     node: &Node,
     context: &CellReferenceRC,
@@ -586,14 +670,40 @@ fn stringify(
                 && *absolute_column2
                 && (*column1 == 1)
                 && (*column2 == LAST_COLUMN);
+            // Deleting rows or columns shrinks a range: it only becomes #REF!
+            // when all of it is deleted.
+            let (mut row1, mut column1, mut row2, mut column2) = (*row1, *column1, *row2, *column2);
+            let mut displace_data = displace_data;
+            if let Some(context) = context {
+                match shrink_range_on_delete(
+                    context,
+                    displace_data,
+                    *sheet_index,
+                    [
+                        (&mut row1, *absolute_row1, &mut row2, *absolute_row2),
+                        (
+                            &mut column1,
+                            *absolute_column1,
+                            &mut column2,
+                            *absolute_column2,
+                        ),
+                    ],
+                    full_row,
+                    full_column,
+                ) {
+                    RangeShrink::Untouched => {}
+                    RangeShrink::Shrunk => displace_data = &DisplaceData::None,
+                    RangeShrink::Deleted => return "#REF!".to_string(),
+                }
+            }
             let s1 = stringify_reference(
                 context,
                 displace_data,
                 &Reference {
                     sheet_name,
                     sheet_index: *sheet_index,
-                    row: *row1,
-                    column: *column1,
+                    row: row1,
+                    column: column1,
                     absolute_row: *absolute_row1,
                     absolute_column: *absolute_column1,
                 },
@@ -606,8 +716,8 @@ fn stringify(
                 &Reference {
                     sheet_name: &None,
                     sheet_index: *sheet_index,
-                    row: *row2,
-                    column: *column2,
+                    row: row2,
+                    column: column2,
                     absolute_row: *absolute_row2,
                     absolute_column: *absolute_column2,
                 },
