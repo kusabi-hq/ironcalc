@@ -79,6 +79,20 @@ fn change_of(diff: &Diff) -> Change {
             width: *width,
             height: *height,
         }),
+        // The cells of the sorted rows are other cells now
+        Diff::SortRows {
+            sheet,
+            row,
+            column,
+            width,
+            permutation,
+        } => Change::Area(Area {
+            sheet: *sheet,
+            row: *row,
+            column: *column,
+            width: *width,
+            height: permutation.len() as i32,
+        }),
         // SUBTOTAL reads the rows that are hidden: the readers of these rows run again
         Diff::SetRowsHidden {
             sheet,

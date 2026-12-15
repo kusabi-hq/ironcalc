@@ -314,6 +314,23 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.restore_formulas(cells, names)?;
                 }
+                Diff::SortRows {
+                    sheet,
+                    row,
+                    column,
+                    width,
+                    permutation,
+                } => {
+                    needs_evaluation = true;
+                    self.model.apply_row_permutation(
+                        *sheet,
+                        *row,
+                        *column,
+                        *width,
+                        permutation,
+                        true,
+                    )?;
+                }
                 Diff::SetRowsHidden {
                     sheet,
                     row_start,
@@ -848,6 +865,23 @@ impl<'a> UserModel<'a> {
                 }
                 // Replaying the structural change rewrites the formulas again
                 Diff::RestoreFormulas { .. } => {}
+                Diff::SortRows {
+                    sheet,
+                    row,
+                    column,
+                    width,
+                    permutation,
+                } => {
+                    needs_evaluation = true;
+                    self.model.apply_row_permutation(
+                        *sheet,
+                        *row,
+                        *column,
+                        *width,
+                        permutation,
+                        false,
+                    )?;
+                }
                 Diff::SetRowsHidden {
                     sheet,
                     row_start,

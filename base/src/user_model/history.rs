@@ -343,6 +343,16 @@ pub(crate) enum Diff {
         old_runs: Vec<(i32, i32)>,
         new_runs: Vec<(i32, i32)>,
     },
+    /// A sort: the cells of the columns `column..column + width` of row
+    /// `row + permutation[i]` go to row `row + i`, for each `i`, so the step costs about
+    /// four bytes a row however many columns it has. Undo moves them back.
+    SortRows {
+        sheet: u32,
+        row: i32,
+        column: i32,
+        width: i32,
+        permutation: Vec<u32>,
+    },
 }
 
 pub(crate) type DiffList = Vec<Diff>;
