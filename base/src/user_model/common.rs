@@ -1653,6 +1653,16 @@ impl<'a> UserModel<'a> {
         Ok(())
     }
 
+    /// The reference `reference` after `change`: see [Model::displace_reference].
+    pub fn displace_reference(
+        &self,
+        reference: &str,
+        home_sheet: u32,
+        change: &crate::ReferenceChange,
+    ) -> Result<String, String> {
+        self.model.displace_reference(reference, home_sheet, change)
+    }
+
     /// Sets the hidden state of the rows `row_start..=row_end`, as one diff for the whole range
     /// and not one for each row: the diff of hiding 100,000 rows is a few bytes.
     ///

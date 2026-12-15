@@ -15,6 +15,7 @@ mod test_delete_ranges;
 mod test_delete_row_column_formatting;
 mod test_diff_compat;
 mod test_diff_queue;
+mod test_displace_reference;
 mod test_duplicate_sheet;
 mod test_dynamic_arrays;
 mod test_evaluation;
