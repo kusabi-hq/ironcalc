@@ -1653,9 +1653,14 @@ impl<'a> UserModel<'a> {
         Ok(())
     }
 
-    /// Sets the hidden state of a range of rows in a single diff list
-    ///// See also:
+    /// Sets the hidden state of the rows `row_start..=row_end`, as one diff for the whole range
+    /// and not one for each row: the diff of hiding 100,000 rows is a few bytes.
+    ///
+    /// Undoing it puts back the rows that were hidden in the range before.
+    ///
+    /// See also:
     /// * [Model::set_row_hidden]
+    /// * [UserModel::hidden_row_ranges]
     pub fn set_rows_hidden(
         &mut self,
         sheet: u32,
@@ -1663,17 +1668,27 @@ impl<'a> UserModel<'a> {
         row_end: i32,
         hidden: bool,
     ) -> Result<(), String> {
-        let mut diff_list = Vec::new();
-        for row in row_start..=row_end {
-            let old_value = self.model.workbook.worksheet(sheet)?.is_row_hidden(row)?;
-            diff_list.push(Diff::SetRowHidden {
-                sheet,
-                row,
-                new_value: hidden,
-                old_value,
-            });
-            self.model.set_row_hidden(sheet, row, hidden)?;
-        }
+        let old_runs = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .hidden_row_runs(row_start, row_end);
+        let new_runs = if hidden {
+            vec![(row_start, row_end)]
+        } else {
+            vec![]
+        };
+        self.model
+            .workbook
+            .worksheet_mut(sheet)?
+            .set_hidden_row_runs(row_start, row_end, &new_runs)?;
+        let diff_list = vec![Diff::SetRowsHidden {
+            sheet,
+            row_start,
+            row_end,
+            old_runs,
+            new_runs,
+        }];
         // Select the next visible row if needed
         if hidden && self.view.sheet == sheet {
             // We select the next visible row
@@ -1700,7 +1715,24 @@ impl<'a> UserModel<'a> {
             self.set_selected_range(row, 1, row, LAST_COLUMN)?;
         }
         self.push_diff_list(diff_list);
+        // SUBTOTAL does not count the rows that are hidden
+        self.evaluate_if_not_paused();
         Ok(())
+    }
+
+    /// The runs of hidden rows between `row_start` and `row_end`, both included, as inclusive
+    /// `(first, last)` pairs in ascending order.
+    pub fn hidden_row_ranges(
+        &self,
+        sheet: u32,
+        row_start: i32,
+        row_end: i32,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .hidden_row_runs(row_start, row_end))
     }
 
     /// Sets the height of a range of rows in a single diff list

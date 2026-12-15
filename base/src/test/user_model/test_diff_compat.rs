@@ -63,9 +63,6 @@ fn old_bytes_still_decode_and_encode_the_same() {
         }
     ));
     assert!(matches!(decoded[1].r#type, DiffType::Undo));
-    assert!(matches!(
-        decoded[1].list[1],
-        Diff::RestoreFormulas { .. }
-    ));
+    assert!(matches!(decoded[1].list[1], Diff::RestoreFormulas { .. }));
     assert_eq!(encode(&decoded), GOLDEN);
 }

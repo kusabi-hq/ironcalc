@@ -314,6 +314,19 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.restore_formulas(cells, names)?;
                 }
+                Diff::SetRowsHidden {
+                    sheet,
+                    row_start,
+                    row_end,
+                    old_runs,
+                    new_runs: _,
+                } => {
+                    needs_evaluation = true;
+                    self.model
+                        .workbook
+                        .worksheet_mut(*sheet)?
+                        .set_hidden_row_runs(*row_start, *row_end, old_runs)?;
+                }
                 Diff::SetFrozenRowsCount {
                     sheet,
                     new_value: _,
@@ -835,6 +848,19 @@ impl<'a> UserModel<'a> {
                 }
                 // Replaying the structural change rewrites the formulas again
                 Diff::RestoreFormulas { .. } => {}
+                Diff::SetRowsHidden {
+                    sheet,
+                    row_start,
+                    row_end,
+                    old_runs: _,
+                    new_runs,
+                } => {
+                    needs_evaluation = true;
+                    self.model
+                        .workbook
+                        .worksheet_mut(*sheet)?
+                        .set_hidden_row_runs(*row_start, *row_end, new_runs)?;
+                }
                 Diff::SetFrozenRowsCount {
                     sheet,
                     new_value,

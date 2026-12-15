@@ -324,11 +324,24 @@ pub(crate) enum Diff {
     /// it does nothing, as replaying the structural change rewrites the formulas
     /// again on its own.
     ///
-    /// This variant is the last one of the enum so that the encoding of the
-    /// diffs queued by older versions is unchanged.
+    /// Variants are only ever added at the end of the enum, so that the
+    /// encoding of the diffs queued by older versions is unchanged.
     RestoreFormulas {
         cells: Vec<CellFormulaRewrite>,
         names: Vec<NameFormulaRewrite>,
+    },
+    /// Hides and shows the rows `row_start..=row_end` of a sheet in one diff.
+    /// `old_runs` and `new_runs` are the runs of hidden rows (inclusive
+    /// `(first, last)` pairs, ascending) of that span before and after. Apply
+    /// shows every row of the span and then hides `new_runs`; undo does the
+    /// same with `old_runs`. A hide of 100,000 rows is one run, and a filter
+    /// is as many runs as it has stretches of hidden rows.
+    SetRowsHidden {
+        sheet: u32,
+        row_start: i32,
+        row_end: i32,
+        old_runs: Vec<(i32, i32)>,
+        new_runs: Vec<(i32, i32)>,
     },
 }
 

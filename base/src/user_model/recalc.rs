@@ -79,6 +79,19 @@ fn change_of(diff: &Diff) -> Change {
             width: *width,
             height: *height,
         }),
+        // SUBTOTAL reads the rows that are hidden: the readers of these rows run again
+        Diff::SetRowsHidden {
+            sheet,
+            row_start,
+            row_end,
+            ..
+        } => Change::Area(Area {
+            sheet: *sheet,
+            row: *row_start,
+            column: 1,
+            width: crate::constants::LAST_COLUMN,
+            height: *row_end - *row_start + 1,
+        }),
         // Formatting and the view: no value depends on them
         Diff::CellClearFormatting { .. }
         | Diff::SetCellStyle { .. }
