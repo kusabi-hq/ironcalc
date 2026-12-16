@@ -645,6 +645,7 @@ impl<'a> Model<'a> {
             range: range.to_string(),
             cf_rule: final_rule,
             priority,
+            kept: None,
         });
         Ok(priority)
     }

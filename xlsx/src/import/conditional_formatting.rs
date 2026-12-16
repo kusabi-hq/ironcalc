@@ -1,11 +1,12 @@
 // https://c-rex.net/samples/ooxml/e1/Part4/OOXML_P4_DOCX_cfRule_topic_ID0EFKO4.html
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::raw_xml::CfRuleText;
 use super::xml::XmlNode;
 use ironcalc_base::cf_types::{
     icon_set_icons, CfRule, Cfvo, ColorScaleThreshold, ConditionalFormatting, Icon, IconThreshold,
-    PeriodType, TextOperator, ValueOperator,
+    KeptCf, PeriodType, TextOperator, ValueOperator,
 };
 
 use crate::error::XlsxError;
@@ -52,6 +53,49 @@ fn parse_cfvo_x14(node: &XmlNode) -> Option<Cfvo> {
         "percentile" => Some(Cfvo::Percentile(val.parse::<f64>().unwrap_or(0.0))),
         "formula" => Some(Cfvo::Formula(val.to_string())),
         _ => None,
+    }
+}
+
+/// The text of the x14 rules, by the node they were read as
+pub(super) struct X14Text<'a> {
+    nodes: Vec<&'a XmlNode>,
+    text: &'a [String],
+}
+
+impl<'a> X14Text<'a> {
+    fn new(ws: &'a XmlNode, text: &'a [String]) -> X14Text<'a> {
+        let mut nodes = Vec::new();
+        for ext_lst in ws.children().filter(|n| n.has_tag_name("extLst")) {
+            for ext in ext_lst.children().filter(|n| n.has_tag_name("ext")) {
+                for cfs in ext
+                    .children()
+                    .filter(|n| n.has_tag_name("conditionalFormattings"))
+                {
+                    for cf in cfs
+                        .children()
+                        .filter(|n| n.has_tag_name("conditionalFormatting"))
+                    {
+                        nodes.extend(cf.children().filter(|n| n.has_tag_name("cfRule")));
+                    }
+                }
+            }
+        }
+        X14Text { nodes, text }
+    }
+
+    /// The text of an x14 `cfRule`, if the file has it at the depth where they are
+    fn of(&self, rule: &XmlNode) -> Option<&str> {
+        if self.nodes.len() != self.text.len() {
+            return None;
+        }
+        let i = self.nodes.iter().position(|n| std::ptr::eq(*n, rule))?;
+        self.text.get(i).map(|s| s.as_str())
+    }
+
+    /// The text of the x14 rule with this `id`
+    fn by_id(&self, id: &str) -> Option<&str> {
+        let node = self.nodes.iter().find(|n| n.attribute("id") == Some(id))?;
+        self.of(node)
     }
 }
 
@@ -195,6 +239,8 @@ fn parse_x14_standalone_rules(
     ws: &XmlNode,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
+    text: &X14Text,
+    used_ids: &HashSet<String>,
 ) -> Result<Vec<ConditionalFormatting>, XlsxError> {
     let mut result = Vec::new();
     for ext_lst in ws.children().filter(|n| n.has_tag_name("extLst")) {
@@ -223,19 +269,45 @@ fn parse_x14_standalone_rules(
                             .parse::<u32>()
                             .unwrap_or(0);
 
-                        let cf_rule = match rule.attribute("type") {
-                            Some("iconSet") => match parse_x14_icon_set_rule(rule) {
-                                Some(r) => r,
-                                None => continue,
-                            },
-                            Some("expression") => parse_x14_expression_rule(rule, theme, dxfs)?,
-                            _ => continue,
+                        let raw = text.of(rule);
+                        let parsed = match rule.attribute("type") {
+                            Some("iconSet") => parse_x14_icon_set_rule(rule),
+                            Some("expression") => {
+                                Some(parse_x14_expression_rule(rule, theme, dxfs)?)
+                            }
+                            // The data bars of the main part, whose extension this is
+                            Some("dataBar")
+                                if rule.attribute("id").is_some_and(|id| used_ids.contains(id)) =>
+                            {
+                                continue
+                            }
+                            _ => None,
+                        };
+                        let (cf_rule, kept) = match (parsed, raw) {
+                            (Some(rule), raw) => {
+                                let kept = raw.map(|raw| KeptCf {
+                                    rule: rule.clone(),
+                                    xml: None,
+                                    x14: Some(raw.to_string()),
+                                });
+                                (rule, kept)
+                            }
+                            // A rule the fork does not model: kept as it is
+                            (None, Some(raw)) => (
+                                CfRule::Unsupported {
+                                    xml: raw.to_string(),
+                                    x14: true,
+                                },
+                                None,
+                            ),
+                            (None, None) => continue,
                         };
 
                         result.push(ConditionalFormatting {
                             range: range.clone(),
                             cf_rule,
                             priority,
+                            kept,
                         });
                     }
                 }
@@ -420,8 +492,12 @@ pub(super) fn load_conditional_formatting(
     ws: &XmlNode,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
+    text: &CfRuleText,
 ) -> Result<Vec<ConditionalFormatting>, XlsxError> {
     let x14_data_bars = parse_x14_data_bars(ws, theme);
+    let x14_text = X14Text::new(ws, &text.x14);
+    let mut used_ids: HashSet<String> = HashSet::new();
+    let mut main_index = 0;
     let mut result = Vec::new();
 
     for cf in ws
@@ -442,19 +518,29 @@ pub(super) fn load_conditional_formatting(
                 .unwrap_or(0);
             let stop_if_true = cf_rule.attribute("stopIfTrue") == Some("1");
 
-            let cf_type = match cf_rule.attribute("type") {
-                Some(t) => t,
-                None => continue,
+            // The text of this rule, if it was read at the depth where it is expected
+            let raw_main = if text.main.len()
+                == ws
+                    .children()
+                    .filter(|n| n.has_tag_name("conditionalFormatting"))
+                    .map(|n| n.children().filter(|c| c.has_tag_name("cfRule")).count())
+                    .sum::<usize>()
+            {
+                text.main.get(main_index).cloned()
+            } else {
+                None
             };
+            main_index += 1;
+            let cf_type = cf_rule.attribute("type").unwrap_or("");
 
-            let rule = match cf_type {
+            let parsed: Option<CfRule> = 'parse: { Some(match cf_type {
                 "colorScale" => {
                     let cs_nodes: Vec<&XmlNode> = cf_rule
                         .children()
                         .filter(|n| n.has_tag_name("colorScale"))
                         .collect();
                     if cs_nodes.is_empty() {
-                        continue;
+                        break 'parse None;
                     }
                     let mut cfvo_list: Vec<Cfvo> = Vec::new();
                     let mut color_list: Vec<Color> = Vec::new();
@@ -553,7 +639,7 @@ pub(super) fn load_conditional_formatting(
                         .filter(|n| n.has_tag_name("dataBar"))
                         .collect();
                     if db_nodes.is_empty() {
-                        continue;
+                        break 'parse None;
                     }
                     let db = db_nodes[0];
                     let show_value = db.attribute("showValue") != Some("0");
@@ -610,7 +696,7 @@ pub(super) fn load_conditional_formatting(
                         .filter(|n| n.has_tag_name("iconSet"))
                         .collect();
                     if is_nodes.is_empty() {
-                        continue;
+                        break 'parse None;
                     }
                     let is_node = is_nodes[0];
                     // Missing iconSet attribute defaults to 3TrafficLights1 per OOXML spec.
@@ -644,7 +730,7 @@ pub(super) fn load_conditional_formatting(
                     } else {
                         let icon_colors = match icon_set_icons(icon_set_attr) {
                             Some(v) => v,
-                            None => continue,
+                            None => break 'parse None,
                         };
                         let thresholds = icon_colors
                             .into_iter()
@@ -682,7 +768,7 @@ pub(super) fn load_conditional_formatting(
                     let raw_type = cf_rule.attribute("type").unwrap_or("");
                     let operator = match parse_text_operator(raw_type) {
                         Some(op) => op,
-                        None => continue,
+                        None => break 'parse None,
                     };
                     let value = cf_rule.attribute("text").unwrap_or("").to_string();
                     CfRule::Text {
@@ -700,7 +786,7 @@ pub(super) fn load_conditional_formatting(
                     let period =
                         match parse_period_type(cf_rule.attribute("timePeriod").unwrap_or("")) {
                             Some(p) => p,
-                            None => continue,
+                            None => break 'parse None,
                         };
                     CfRule::TimePeriod {
                         time_period: period,
@@ -710,19 +796,59 @@ pub(super) fn load_conditional_formatting(
                         stop_if_true,
                     }
                 }
-                // Skip unknown rule types silently
-                _ => continue,
+                // A rule of another kind is kept as it is
+                _ => break 'parse None,
+            }) };
+
+            let x14_id = cf_rule
+                .children()
+                .find(|n| n.has_tag_name("extLst"))
+                .and_then(|el| el.children().find(|n| n.has_tag_name("ext")))
+                .and_then(|ex| ex.children().find(|n| n.has_tag_name("id")))
+                .and_then(|id| id.text())
+                .map(|s| s.to_string());
+            let (rule, kept) = match (parsed, raw_main) {
+                (Some(rule), raw) => {
+                    // A data bar keeps the text of its extension, and its own
+                    let x14 = match (&rule, &x14_id) {
+                        (CfRule::DataBar { .. }, Some(id)) => x14_text.by_id(id),
+                        _ => None,
+                    };
+                    let kept = match (raw, x14) {
+                        (Some(raw), Some(x14)) => {
+                            used_ids.extend(x14_id.clone());
+                            Some(KeptCf {
+                                rule: rule.clone(),
+                                xml: Some(raw),
+                                x14: Some(x14.to_string()),
+                            })
+                        }
+                        _ => None,
+                    };
+                    (rule, kept)
+                }
+                (None, Some(raw)) => (
+                    CfRule::Unsupported {
+                        xml: raw,
+                        x14: false,
+                    },
+                    None,
+                ),
+                (None, None) => continue,
             };
 
             result.push(ConditionalFormatting {
                 range: range.clone(),
                 cf_rule: rule,
                 priority,
+                kept,
             });
         }
     }
 
-    result.extend(parse_x14_standalone_rules(ws, theme, dxfs)?);
+    result.extend(parse_x14_standalone_rules(
+        ws, theme, dxfs, &x14_text, &used_ids,
+    )?);
 
     // Excel: priority=1 is the most important rule (lowest number wins).
     // IronCalc: the highest priority number wins (new rules get max+1 and override old ones).
@@ -783,7 +909,7 @@ mod tests {
         let doc = parse_ws(xml);
         let ws = &doc;
         let mut dxfs: Vec<Dxf> = Vec::new();
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut dxfs).unwrap();
+        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut dxfs, &CfRuleText::default()).unwrap();
 
         // Both expression rules are imported.
         assert_eq!(rules.len(), 2);
@@ -832,7 +958,7 @@ mod tests {
         </worksheet>"#;
         let doc = parse_ws(xml);
         let ws = &doc;
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new()).unwrap();
+        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new(), &CfRuleText::default()).unwrap();
         assert_eq!(rules.len(), 3);
         // Excel priority=1 (most important) must map to the highest IronCalc number (3).
         let p: Vec<u32> = rules.iter().map(|r| r.priority).collect();
@@ -866,7 +992,7 @@ mod tests {
         </worksheet>"#;
         let doc = parse_ws(xml);
         let ws = &doc;
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new()).unwrap();
+        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new(), &CfRuleText::default()).unwrap();
         assert_eq!(rules.len(), 1);
         // Single rule: max+1-priority = 5+1-5 = 1
         assert_eq!(rules[0].priority, 1);
@@ -883,7 +1009,7 @@ mod tests {
         </worksheet>"#;
         let doc = parse_ws(xml);
         let ws = &doc;
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new()).unwrap();
+        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new(), &CfRuleText::default()).unwrap();
         assert_eq!(rules.len(), 2);
         let above = rules
             .iter()

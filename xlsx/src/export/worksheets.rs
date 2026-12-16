@@ -775,7 +775,7 @@ pub(crate) fn get_worksheet_xml(
     };
 
     let (cf_sections, cf_ext_lst) =
-        get_conditional_formatting_xml(&worksheet.conditional_formatting);
+        get_conditional_formatting_xml(&worksheet.conditional_formatting, worksheet.kept_xml.cf_priority_top);
 
     let hyperlinks_section = get_hyperlinks_section(worksheet);
 

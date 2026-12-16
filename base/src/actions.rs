@@ -149,136 +149,171 @@ fn displace_interval_for_move(
     }
 }
 
-/// Returns the new row after displacement, or `None` if the row was deleted.
-fn displace_cf_row(row: i32, data: &DisplaceData, sheet: u32) -> Option<i32> {
-    match data {
-        DisplaceData::Row {
-            sheet: s,
-            row: dr,
-            delta,
-        } if *s == sheet => {
-            if row >= *dr {
-                if *delta < 0 && row < *dr - *delta {
-                    None
-                } else {
-                    Some(row + *delta)
-                }
+/// Where the rows (or columns) `lo..=hi` of a range are after the displacement along one axis,
+/// `None` if all of them were deleted. Inserting inside the range grows it, deleting inside it
+/// shrinks it, as Excel does.
+fn displace_cf_span(
+    lo: i32,
+    hi: i32,
+    data: &DisplaceData,
+    sheet: u32,
+    is_row: bool,
+) -> Vec<(i32, i32)> {
+    let (start, delta, is_move) = match (data, is_row) {
+        (
+            DisplaceData::Row {
+                sheet: s,
+                row,
+                delta,
+            },
+            true,
+        ) if *s == sheet => (*row, *delta, false),
+        (
+            DisplaceData::Column {
+                sheet: s,
+                column,
+                delta,
+            },
+            false,
+        ) if *s == sheet => (*column, *delta, false),
+        (
+            DisplaceData::RowMove {
+                sheet: s,
+                row,
+                delta,
+            },
+            true,
+        ) if *s == sheet => (*row, *delta, true),
+        (
+            DisplaceData::ColumnMove {
+                sheet: s,
+                column,
+                delta,
+            },
+            false,
+        ) if *s == sheet => (*column, *delta, true),
+        _ => return vec![(lo, hi)],
+    };
+    if is_move {
+        // The row (or column) `start` goes `delta` places; those between shift by one
+        let map = |i: i32| {
+            if i == start {
+                i + delta
+            } else if delta > 0 && i > start && i <= start + delta {
+                i - 1
+            } else if delta < 0 && i < start && i >= start + delta {
+                i + 1
             } else {
-                Some(row)
+                i
+            }
+        };
+        // The rows other than the moved one keep their order: the range that held the moved
+        // row can end up in pieces
+        let mut spans: Vec<(i32, i32)> = Vec::new();
+        if (lo..=hi).contains(&start) {
+            if lo < start {
+                spans.push((map(lo), map(start - 1)));
+            }
+            spans.push((map(start), map(start)));
+            if start < hi {
+                spans.push((map(start + 1), map(hi)));
+            }
+        } else {
+            spans.push((map(lo), map(hi)));
+        }
+        spans.sort();
+        let mut merged: Vec<(i32, i32)> = Vec::new();
+        for (a, b) in spans {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 + 1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
             }
         }
-        DisplaceData::RowMove {
-            sheet: s,
-            row: mr,
-            delta,
-        } if *s == sheet => {
-            if row == *mr {
-                Some(row + *delta)
-            } else if *delta > 0 && row > *mr && row <= *mr + *delta {
-                Some(row - 1)
-            } else if *delta < 0 && row < *mr && row >= *mr + *delta {
-                Some(row + 1)
-            } else {
-                Some(row)
-            }
-        }
-        _ => Some(row),
+        return merged;
+    }
+    if delta >= 0 {
+        // Inserted at `start`
+        let shift = |i: i32| if i >= start { i + delta } else { i };
+        return vec![(shift(lo), shift(hi))];
+    }
+    // Deleted `start..start + n`
+    let n = -delta;
+    let new_lo = if lo < start {
+        lo
+    } else if lo < start + n {
+        start
+    } else {
+        lo - n
+    };
+    let new_hi = if hi < start {
+        hi
+    } else if hi < start + n {
+        start - 1
+    } else {
+        hi - n
+    };
+    if new_lo <= new_hi {
+        vec![(new_lo, new_hi)]
+    } else {
+        vec![]
     }
 }
 
-/// Returns the new column after displacement, or `None` if the column was deleted.
-fn displace_cf_col(col: i32, data: &DisplaceData, sheet: u32) -> Option<i32> {
-    match data {
-        DisplaceData::Column {
-            sheet: s,
-            column: dc,
-            delta,
-        } if *s == sheet => {
-            if col >= *dc {
-                if *delta < 0 && col < *dc - *delta {
-                    None
-                } else {
-                    Some(col + *delta)
-                }
-            } else {
-                Some(col)
-            }
-        }
-        DisplaceData::ColumnMove {
-            sheet: s,
-            column: mc,
-            delta,
-        } if *s == sheet => {
-            if col == *mc {
-                Some(col + *delta)
-            } else if *delta > 0 && col > *mc && col <= *mc + *delta {
-                Some(col - 1)
-            } else if *delta < 0 && col < *mc && col >= *mc + *delta {
-                Some(col + 1)
-            } else {
-                Some(col)
-            }
-        }
-        _ => Some(col),
+/// The A1 text of a rectangle
+pub(crate) fn cf_rect_text(r1: i32, c1: i32, r2: i32, c2: i32) -> Option<String> {
+    let first = utils::number_to_column(c1)?;
+    if r1 == r2 && c1 == c2 {
+        return Some(format!("{first}{r1}"));
     }
+    let last = utils::number_to_column(c2)?;
+    Some(format!("{first}{r1}:{last}{r2}"))
 }
 
-/// Displaces a single A1-style sqref part (e.g. "A1" or "A1:B5").
-/// Returns the original string unchanged if any corner would become #REF!.
-fn displace_cf_sqref_part(part: &str, data: &DisplaceData, sheet: u32) -> String {
+/// Displaces a single A1-style sqref part (e.g. "A1" or "A1:B5"): nothing is left of it when it
+/// is deleted, and two parts when a moved row splits it.
+fn displace_cf_sqref_part(part: &str, data: &DisplaceData, sheet: u32) -> Vec<String> {
     let upper = part.to_uppercase();
     let segs: Vec<&str> = upper.splitn(2, ':').collect();
-    match segs.len() {
-        1 => {
-            if let Some(r) = utils::parse_reference_a1(segs[0]) {
-                if let (Some(nr), Some(nc)) = (
-                    displace_cf_row(r.row, data, sheet),
-                    displace_cf_col(r.column, data, sheet),
-                ) {
-                    if let Some(c) = utils::number_to_column(nc) {
-                        return format!("{c}{nr}");
-                    }
-                }
-            }
-            part.to_string()
+    let (r1, c1, r2, c2) = match segs.len() {
+        1 => match utils::parse_reference_a1(segs[0]) {
+            Some(r) => (r.row, r.column, r.row, r.column),
+            None => return vec![part.to_string()],
+        },
+        2 => match (
+            utils::parse_reference_a1(segs[0]),
+            utils::parse_reference_a1(segs[1]),
+        ) {
+            (Some(a), Some(b)) => (
+                a.row.min(b.row),
+                a.column.min(b.column),
+                a.row.max(b.row),
+                a.column.max(b.column),
+            ),
+            _ => return vec![part.to_string()],
+        },
+        // Not a range we understand: left as it is
+        _ => return vec![part.to_string()],
+    };
+    let rows = displace_cf_span(r1, r2, data, sheet, true);
+    let columns = displace_cf_span(c1, c2, data, sheet, false);
+    let mut parts = Vec::new();
+    for &(nr1, nr2) in &rows {
+        for &(nc1, nc2) in &columns {
+            parts.extend(cf_rect_text(nr1, nc1, nr2, nc2));
         }
-        2 => {
-            if let (Some(r1), Some(r2)) = (
-                utils::parse_reference_a1(segs[0]),
-                utils::parse_reference_a1(segs[1]),
-            ) {
-                if let (Some(nr1), Some(nc1), Some(nr2), Some(nc2)) = (
-                    displace_cf_row(r1.row, data, sheet),
-                    displace_cf_col(r1.column, data, sheet),
-                    displace_cf_row(r2.row, data, sheet),
-                    displace_cf_col(r2.column, data, sheet),
-                ) {
-                    if let (Some(c1), Some(c2)) =
-                        (utils::number_to_column(nc1), utils::number_to_column(nc2))
-                    {
-                        return format!("{c1}{nr1}:{c2}{nr2}");
-                    }
-                }
-            }
-            part.to_string()
-        }
-        _ => part.to_string(),
     }
+    parts
 }
 
-/// Displaces every part of a space-separated sqref string.
+/// Displaces every part of a space-separated sqref string. The parts that were deleted are
+/// dropped: the result is empty when the rule has no cells left.
 fn displace_cf_sqref(sqref: &str, data: &DisplaceData, sheet: u32) -> String {
     sqref
         .split_whitespace()
-        .map(|p| displace_cf_sqref_part(p, data, sheet))
+        .flat_map(|p| displace_cf_sqref_part(p, data, sheet))
         .collect::<Vec<_>>()
         .join(" ")
 }
-
-// NOTE: There is a difference with Excel behaviour when deleting cells/rows/columns
-// In Excel if the whole range is deleted then it will substitute for #REF!
-// In IronCalc, if one of the edges of the range is deleted will replace the edge with #REF!
-// I feel this is unimportant for now.
 
 /// Displaces a single formula string (with or without leading `=`) using `to_string_displaced`.
 /// CF formulas are stored in English (see [Model::user_formula_to_internal]),
@@ -612,12 +647,18 @@ impl<'a> Model<'a> {
         let language = self.language;
         self.parser.set_locale(get_default_locale());
         self.parser.set_language(get_default_language());
+        let mut gone: Vec<usize> = Vec::new();
         for (idx, new_range, rule, anchor_row, anchor_col) in phase1 {
             let context = CellReferenceRC {
                 sheet: sheet_name.clone(),
                 row: anchor_row,
                 column: anchor_col,
             };
+            if new_range.is_empty() {
+                // Every cell of the rule was deleted: so is the rule
+                gone.push(idx);
+                continue;
+            }
             let new_rule =
                 displace_cf_rule_formulas(&mut self.parser, rule, &context, displace_data);
             self.workbook.worksheets[sheet as usize].conditional_formatting[idx].range = new_range;
@@ -625,6 +666,11 @@ impl<'a> Model<'a> {
         }
         self.parser.set_locale(locale);
         self.parser.set_language(language);
+        for idx in gone.into_iter().rev() {
+            self.workbook.worksheets[sheet as usize]
+                .conditional_formatting
+                .remove(idx);
+        }
     }
 
     /// Retrieves the column indices for a specific row in a given sheet, sorted in ascending or descending order.

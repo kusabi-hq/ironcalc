@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     actions::FormulaRewrites,
-    cf_types::ExtendedStyle,
+    cf_types::{ConditionalFormatting, ExtendedStyle},
     constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
         parser::CompletionContext,
@@ -1275,9 +1275,11 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
         let rewrites = self.model.insert_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.conditional_formatting_snapshot_diffs(sheet, old_rules)?);
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::InsertRows {
             sheet,
@@ -1308,11 +1310,13 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
         let rewrites = self
             .model
             .insert_columns_tracked(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.conditional_formatting_snapshot_diffs(sheet, old_rules)?);
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::InsertColumns {
             sheet,
@@ -1376,9 +1380,11 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
         let rewrites = self.model.delete_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.conditional_formatting_snapshot_diffs(sheet, old_rules)?);
         diff_list.extend(link_diffs);
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::DeleteRows {
@@ -1459,11 +1465,13 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
         let rewrites = self
             .model
             .delete_columns_tracked(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.conditional_formatting_snapshot_diffs(sheet, old_rules)?);
         diff_list.extend(link_diffs);
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::DeleteColumns {
@@ -1506,10 +1514,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
         self.model
             .move_columns_action(sheet, column, column_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.conditional_formatting_snapshot_diffs(sheet, old_rules)?);
         diff_list.push(Diff::MoveColumns {
             sheet,
             column,
@@ -1549,10 +1559,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
         self.model
             .move_rows_action(sheet, row, row_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.conditional_formatting_snapshot_diffs(sheet, old_rules)?);
         diff_list.push(Diff::MoveRows {
             sheet,
             row,
@@ -2493,6 +2505,24 @@ impl<'a> UserModel<'a> {
                 sheet,
                 old_value: old_merged_cells.clone(),
                 new_value: old_merged_cells,
+            }])
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    /// A diff that restores the conditional formatting rules of the sheet on undo, when the
+    /// action changed them. It goes before the structural diff, see
+    /// [Diff::RestoreConditionalFormatting].
+    pub(super) fn conditional_formatting_snapshot_diffs(
+        &self,
+        sheet: u32,
+        old_rules: Vec<ConditionalFormatting>,
+    ) -> Result<Vec<Diff>, String> {
+        if self.model.workbook.worksheet(sheet)?.conditional_formatting != old_rules {
+            Ok(vec![Diff::RestoreConditionalFormatting {
+                sheet,
+                rules: old_rules,
             }])
         } else {
             Ok(vec![])

@@ -16,6 +16,7 @@ use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use crate::error::XlsxError;
 
+use super::raw_xml::CfRuleText;
 use super::shared_strings::SharedStringTable;
 use super::util::parse_bool_with_default;
 use super::worksheets::{
@@ -45,6 +46,8 @@ pub(super) struct SheetDataXml {
     /// The rows that carry a height, a style or a flag.
     pub(super) rows: Vec<Row>,
     pub(super) shared_formulas: Vec<String>,
+    /// The text of the conditional formatting rules
+    pub(super) cf_rule_text: CfRuleText,
 }
 
 /// The elements inside `sheetData` the reader cares about.
@@ -659,6 +662,7 @@ pub(super) fn read_sheet_data<R: BufRead>(
     let mut tree = XmlTreeBuilder::new();
     let mut buffer = Vec::new();
     let mut in_sheet_data = false;
+    let mut cf_rule_text = CfRuleText::default();
     let mut state = SheetDataReader {
         sheet_name,
         parser,
@@ -692,7 +696,10 @@ pub(super) fn read_sheet_data<R: BufRead>(
             }
             Event::Empty(element) if !in_sheet_data && is_sheet_data(element) => {}
             _ if in_sheet_data => state.process(&event)?,
-            _ => tree.push(&event)?,
+            _ => {
+                cf_rule_text.feed(&event)?;
+                tree.push(&event)?
+            }
         }
         buffer.clear();
     }
@@ -701,5 +708,6 @@ pub(super) fn read_sheet_data<R: BufRead>(
         sheet_data: state.sheet_data,
         rows: state.rows,
         shared_formulas: state.shared_formulas,
+        cf_rule_text,
     })
 }

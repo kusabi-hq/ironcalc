@@ -597,6 +597,8 @@ impl<'a> Model<'a> {
                 *stop_if_true,
                 false,
             ),
+            // The fork does not know what it says
+            CfRule::Unsupported { .. } => (CfKind::Never, false, false),
         }
     }
 

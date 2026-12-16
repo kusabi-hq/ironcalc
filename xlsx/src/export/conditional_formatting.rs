@@ -245,6 +245,8 @@ fn build_cf_rule_xml(
     // remove $ from range for XML output
     let range = &cf.range.replace('$', "");
     let rule = match &cf.cf_rule {
+        // Written as the file had it, by `verbatim_parts`
+        CfRule::Unsupported { .. } => return None,
         CfRule::CellIs {
             operator,
             formula,
@@ -524,20 +526,99 @@ fn build_cf_rule_xml(
     Some(rule)
 }
 
+enum Verbatim {
+    Main(String),
+    X14(String),
+    Both(String, String),
+}
+
+/// Sets the value of the attribute `name` in the first tag of `xml`, or adds it if it has none
+fn set_attribute(xml: &str, name: &str, value: u32, add: bool) -> String {
+    let Some(end) = xml.find('>') else {
+        return xml.to_string();
+    };
+    let tag = &xml[..end];
+    for quote in ['"', '\''] {
+        let pattern = format!(" {name}={quote}");
+        if let Some(start) = tag.find(&pattern) {
+            let from = start + pattern.len();
+            if let Some(close) = tag[from..].find(quote) {
+                return format!("{}{value}{}", &xml[..from], &xml[from + close..]);
+            }
+        }
+    }
+    if !add {
+        return xml.to_string();
+    }
+    // Before the end of the tag, and before the `/` of an empty element
+    let at = if tag.ends_with('/') { end - 1 } else { end };
+    format!("{} {name}=\"{value}\"{}", &xml[..at], &xml[at..])
+}
+
+/// The rule as the file had it: a rule the fork does not model, or a rule the fork reads
+/// that is still the one that was read
+fn verbatim_parts(cf: &ConditionalFormatting, excel_priority: u32) -> Option<Verbatim> {
+    let range = cf.range.replace('$', "");
+    let x14_wrap = |xml: &str| {
+        format!(
+            r#"<x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">{}<xm:sqref>{range}</xm:sqref></x14:conditionalFormatting>"#,
+            set_attribute(xml, "priority", excel_priority, false)
+        )
+    };
+    let main_wrap = |xml: &str| {
+        format!(
+            r#"<conditionalFormatting sqref="{range}">{}</conditionalFormatting>"#,
+            set_attribute(xml, "priority", excel_priority, true)
+        )
+    };
+    match &cf.cf_rule {
+        CfRule::Unsupported { xml, x14: false } => return Some(Verbatim::Main(main_wrap(xml))),
+        CfRule::Unsupported { xml, x14: true } => return Some(Verbatim::X14(x14_wrap(xml))),
+        _ => {}
+    }
+    let kept = cf.kept.as_ref().filter(|k| k.rule == cf.cf_rule)?;
+    match (&kept.xml, &kept.x14) {
+        (Some(main), Some(x14)) => Some(Verbatim::Both(main_wrap(main), x14_wrap(x14))),
+        (Some(main), None) => Some(Verbatim::Main(main_wrap(main))),
+        (None, Some(x14)) => Some(Verbatim::X14(x14_wrap(x14))),
+        (None, None) => None,
+    }
+}
+
 /// Returns `(cf_sections_xml, ext_lst_xml)`.
 /// `cf_sections_xml` contains all the `<conditionalFormatting>` blocks.
 /// `ext_lst_xml` contains the `<extLst>` block for x14 DataBar extensions (may be empty).
-pub(crate) fn get_conditional_formatting_xml(cfs: &[ConditionalFormatting]) -> (String, String) {
+pub(crate) fn get_conditional_formatting_xml(
+    cfs: &[ConditionalFormatting],
+    top: Option<u32>,
+) -> (String, String) {
     if cfs.is_empty() {
         return (String::new(), String::new());
     }
-    let max_p = cfs.iter().map(|cf| cf.priority).max().unwrap_or(1);
+    // The priorities of the file, unless a rule was added with a number beyond them
+    let max_p = cfs
+        .iter()
+        .map(|cf| cf.priority)
+        .max()
+        .unwrap_or(1)
+        .max(top.unwrap_or(0));
     let mut main_parts = Vec::new();
     let mut x14_parts = Vec::new();
     let mut databar_guid_idx: usize = 0;
 
     for cf in cfs {
         let excel_priority = max_p + 1 - cf.priority;
+        if let Some(parts) = verbatim_parts(cf, excel_priority) {
+            match parts {
+                Verbatim::Main(xml) => main_parts.push(xml),
+                Verbatim::X14(xml) => x14_parts.push(xml),
+                Verbatim::Both(main, x14) => {
+                    main_parts.push(main);
+                    x14_parts.push(x14);
+                }
+            }
+            continue;
+        }
         if let Some(xml) =
             build_cf_rule_xml(cf, excel_priority, &mut x14_parts, &mut databar_guid_idx)
         {

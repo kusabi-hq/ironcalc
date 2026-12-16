@@ -207,6 +207,27 @@ pub enum CfRule {
         thresholds: Vec<(Cfvo, bool)>,
         show_value: bool,
     },
+    /// A rule of a kind the fork does not model, kept as the file had it so that a save
+    /// writes it back unchanged. It formats nothing. The text is the whole `<cfRule>` element
+    /// (`x14 == false`), or the `<x14:cfRule>` element of the extension list (`x14 == true`),
+    /// without its `<conditionalFormatting>` wrapper: the range and the priority of the rule
+    /// are those of the worksheet's list, and are written over the ones in the text.
+    ///
+    /// This variant is the last one of the enum so that the encoding of the rules queued by
+    /// older versions is unchanged.
+    Unsupported { xml: String, x14: bool },
+}
+
+/// A rule the fork reads, with the text it was read from. A save writes the text back as it
+/// was while the rule is the one that was read; after an edit it writes the rule.
+#[derive(Serialize, Deserialize, Encode, Decode, Debug, PartialEq, Clone)]
+pub struct KeptCf {
+    /// The rule as it was read
+    pub rule: CfRule,
+    /// The `<cfRule>` element, if the rule has one in the main part of the worksheet
+    pub xml: Option<String>,
+    /// The `<x14:cfRule>` element of the extension list
+    pub x14: Option<String>,
 }
 
 /// User-facing input type for creating or updating a CF rule.
@@ -313,6 +334,9 @@ pub struct ConditionalFormatting {
     pub range: String,
     pub cf_rule: CfRule,
     pub priority: u32,
+    /// What the file said, to write it back while the rule is unchanged
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptCf>,
 }
 
 /// A conditional formatting rule together with its storage `index` in the

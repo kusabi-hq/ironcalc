@@ -638,6 +638,7 @@ impl<'a> UserModel<'a> {
                             range: old_range.clone(),
                             cf_rule: *old_rule.clone(),
                             priority: *old_priority,
+                            kept: None,
                         },
                     )?;
                     needs_evaluation = true;
@@ -653,10 +654,13 @@ impl<'a> UserModel<'a> {
                     let ws = self.model.workbook.worksheet_mut(*sheet)?;
                     let i = *index as usize;
                     if i < ws.conditional_formatting.len() {
+                        // The text of the file is kept: it is written again if the rule is the same
+                        let kept = ws.conditional_formatting[i].kept.take();
                         ws.conditional_formatting[i] = ConditionalFormatting {
                             range: old_range.clone(),
                             cf_rule: *old_rule.clone(),
                             priority: *old_priority,
+                            kept,
                         };
                     }
                     needs_evaluation = true;
@@ -1111,6 +1115,7 @@ impl<'a> UserModel<'a> {
                             range: range.clone(),
                             cf_rule: *rule.clone(),
                             priority: *priority,
+                            kept: None,
                         },
                     )?;
                     needs_evaluation = true;

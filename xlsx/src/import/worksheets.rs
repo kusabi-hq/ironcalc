@@ -1070,6 +1070,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         mut sheet_data,
         rows,
         shared_formulas,
+        cf_rule_text,
     } = read_sheet_data(
         BufReader::new(file),
         sheet_name,
@@ -1108,7 +1109,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
 
     let links = load_hyperlinks(ws, &settings.hyperlink_rels)?;
 
-    let conditional_formatting = load_conditional_formatting(ws, theme, dxfs)?;
+    let conditional_formatting = load_conditional_formatting(ws, theme, dxfs, &cf_rule_text)?;
 
     let kept_xml = load_kept_xml(ws);
     let (outline_summary_below, outline_summary_right) = load_outline_summary(ws);
@@ -1180,7 +1181,13 @@ fn load_kept_xml(ws: &XmlNode) -> WorksheetKeptXml {
         .find(|n| n.has_tag_name("sheetPr"))
         .map(|n| n.to_xml(&["tabColor", "outlinePr"]))
         .filter(|xml| xml != "<sheetPr/>");
+    let cf_priority_top = ws
+        .descendants()
+        .filter(|n| n.has_tag_name("cfRule"))
+        .filter_map(|n| n.attribute("priority")?.parse::<u32>().ok())
+        .max();
     WorksheetKeptXml {
+        cf_priority_top,
         sheet_pr,
         // The outline levels are the rows' and columns': they are written from them
         sheet_format_pr: element("sheetFormatPr")

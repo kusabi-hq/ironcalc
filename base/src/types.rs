@@ -164,6 +164,10 @@ pub struct WorksheetKeptXml {
     pub row_breaks: Option<String>,
     /// `<colBreaks>`
     pub col_breaks: Option<String>,
+    /// The highest priority number the conditional formatting rules had in the file. Priorities
+    /// are numbered the other way round in the model, so this is what writes them back as they
+    /// were.
+    pub cf_priority_top: Option<u32>,
 }
 
 /// A defined name. The `sheet_id` is the sheet index in case the name is local
