@@ -6,6 +6,21 @@ pub struct Digit {
     pub number: NumberState, // 'i' | 'd' | 'e' (integer, decimal or exponent)
 }
 
+/// The denominator of a fraction format
+pub enum Denominator {
+    /// A number of digit placeholders (`?`, `#` or `0`): the denominator can have that many digits
+    Digits(Vec<char>),
+    /// A fixed denominator: `# ?/8`
+    Fixed(u32),
+}
+
+/// The part of a number format like `# ?/?` that is the fraction
+pub struct Fraction {
+    /// The placeholders of the numerator, `?`, `#` or `0`
+    pub numerator: Vec<char>,
+    pub denominator: Denominator,
+}
+
 pub enum TextToken {
     Literal(char),
     Text(String),
@@ -14,6 +29,8 @@ pub enum TextToken {
     // Text
     Raw,
     Digit(Digit),
+    // A fraction: `# ?/?`, `# ??/??`, `# ?/8`. The digits of the whole part come before it
+    Fraction(Fraction),
     Period,
     // Dates
     Day,
@@ -401,6 +418,22 @@ impl Parser {
                 tokens,
             })
         } else {
+            if !found_decimal_dot && !is_scientific {
+                if extract_fraction(&mut tokens) {
+                    // The digits of the fraction are not digits of the whole part
+                    digit_count = tokens
+                        .iter()
+                        .filter(|t| matches!(t, TextToken::Digit(_)))
+                        .count() as i32;
+                }
+            }
+            // A digit from 1 to 9 is only valid in the denominator of a fraction
+            if tokens
+                .iter()
+                .any(|t| matches!(t, TextToken::Literal('1'..='9')))
+            {
+                return ParsePart::Error(ErrorPart {});
+            }
             ParsePart::Number(NumberPart {
                 color,
                 condition,
@@ -417,4 +450,68 @@ impl Parser {
             })
         }
     }
+}
+
+/// Finds a fraction in the tokens of a number: digit placeholders, a slash, and digit placeholders
+/// or a number. They are replaced by one `Fraction` token. Returns whether there was a fraction.
+fn extract_fraction(tokens: &mut Vec<TextToken>) -> bool {
+    let Some(slash) = tokens
+        .iter()
+        .position(|t| matches!(t, TextToken::Literal('/')))
+    else {
+        return false;
+    };
+    // The numerator: the placeholders just before the slash
+    let mut start = slash;
+    while start > 0 && matches!(tokens[start - 1], TextToken::Digit(_)) {
+        start -= 1;
+    }
+    if start == slash {
+        return false;
+    }
+    let numerator: Vec<char> = tokens[start..slash]
+        .iter()
+        .filter_map(|t| match t {
+            TextToken::Digit(d) => Some(d.kind),
+            _ => None,
+        })
+        .collect();
+    // The denominator: placeholders, or the digits of a number
+    let mut end = slash + 1;
+    let denominator = match tokens.get(end) {
+        Some(TextToken::Digit(_)) => {
+            let mut kinds = vec![];
+            while let Some(TextToken::Digit(d)) = tokens.get(end) {
+                kinds.push(d.kind);
+                end += 1;
+            }
+            Denominator::Digits(kinds)
+        }
+        Some(TextToken::Literal('1'..='9')) => {
+            let mut value = 0u32;
+            loop {
+                match tokens.get(end) {
+                    Some(TextToken::Literal(c @ '1'..='9')) => {
+                        value = value.saturating_mul(10).saturating_add(*c as u32 - '0' as u32);
+                    }
+                    // The lexer reads a 0 as a placeholder
+                    Some(TextToken::Digit(d)) if d.kind == '0' => {
+                        value = value.saturating_mul(10);
+                    }
+                    _ => break,
+                }
+                end += 1;
+            }
+            Denominator::Fixed(value)
+        }
+        _ => return false,
+    };
+    tokens.splice(
+        start..end,
+        [TextToken::Fraction(Fraction {
+            numerator,
+            denominator,
+        })],
+    );
+    true
 }

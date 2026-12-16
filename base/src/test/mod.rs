@@ -95,6 +95,7 @@ mod mathematical;
 mod statistical;
 mod test_fn_offset;
 mod test_number_format;
+mod test_fraction_format;
 
 mod array_formulas;
 mod compatibility;
