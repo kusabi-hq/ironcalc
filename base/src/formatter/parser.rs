@@ -418,14 +418,12 @@ impl Parser {
                 tokens,
             })
         } else {
-            if !found_decimal_dot && !is_scientific {
-                if extract_fraction(&mut tokens) {
-                    // The digits of the fraction are not digits of the whole part
-                    digit_count = tokens
-                        .iter()
-                        .filter(|t| matches!(t, TextToken::Digit(_)))
-                        .count() as i32;
-                }
+            if !found_decimal_dot && !is_scientific && extract_fraction(&mut tokens) {
+                // The digits of the fraction are not digits of the whole part
+                digit_count = tokens
+                    .iter()
+                    .filter(|t| matches!(t, TextToken::Digit(_)))
+                    .count() as i32;
             }
             // A digit from 1 to 9 is only valid in the denominator of a fraction
             if tokens

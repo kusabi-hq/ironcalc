@@ -1,6 +1,8 @@
 //! Timings of the conditional formatting targets of the Sangi plan. Run in release:
 //! `cargo test --release -p ironcalc_base cf_perf -- --ignored --nocapture`
 
+#![allow(clippy::print_stdout)]
+
 use std::time::Instant;
 
 use crate::{

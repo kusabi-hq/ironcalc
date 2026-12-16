@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used)]
+// 3.14159 is an input Excel's documentation uses, not an approximation of pi
+#![allow(clippy::approx_constant)]
 
 use crate::number_format::format_number;
 use crate::test::util::new_empty_model;

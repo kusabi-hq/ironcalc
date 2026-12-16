@@ -113,7 +113,7 @@ impl Worksheet {
         } else {
             for (offset, state) in states.iter().enumerate() {
                 let column = first + offset as i32;
-                if column < 1 || column > LAST_COLUMN {
+                if !(1..=LAST_COLUMN).contains(&column) {
                     continue;
                 }
                 if self.get_column_outline(column) == *state {
