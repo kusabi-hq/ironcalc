@@ -27,8 +27,13 @@ fn fixtures() -> Vec<(String, String)> {
     ] {
         list.push((name.to_string(), format!("tests/{name}")));
     }
-    let dir = std::env::var("HANARE_XLSX_FIXTURES")
-        .unwrap_or("/Users/connormehlich/Documents/GitHub/hanare/e2e/fixtures/xlsx".to_string());
+    let dir = std::env::var("HANARE_XLSX_FIXTURES").unwrap_or(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../hanare/e2e/fixtures/xlsx"
+        )
+        .to_string(),
+    );
     for name in [
         "calc_BINOM_cf.xlsx",
         "cf_tests.xlsx",
