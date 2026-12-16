@@ -386,10 +386,17 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
                 None => VerticalAlignment::default(),
             };
 
+            let indent = alignment_node
+                .attribute("indent")
+                .and_then(|i| i.parse::<u32>().ok())
+                .unwrap_or(0)
+                .min(ironcalc_base::types::MAX_INDENT as u32) as u8;
+
             Some(Alignment {
                 horizontal,
                 vertical,
                 wrap_text,
+                indent,
             })
         } else {
             None
@@ -558,10 +565,16 @@ pub(super) fn parse_dxf(
                     Some("top") => VerticalAlignment::Top,
                     _ => VerticalAlignment::default(),
                 };
+                let indent = child
+                    .attribute("indent")
+                    .and_then(|i| i.parse::<u32>().ok())
+                    .unwrap_or(0)
+                    .min(ironcalc_base::types::MAX_INDENT as u32) as u8;
                 alignment = Some(Alignment {
                     horizontal,
                     vertical,
                     wrap_text,
+                    indent,
                 });
             }
             _ => {}

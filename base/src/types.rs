@@ -770,6 +770,18 @@ pub struct Alignment {
     #[serde(default = "default_as_false")]
     #[serde(skip_serializing_if = "is_false")]
     pub wrap_text: bool,
+    /// Indent level, 0 to 15 ([MAX_INDENT]). It shows with a left, right or distributed
+    /// alignment.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero_indent")]
+    pub indent: u8,
+}
+
+/// The highest indent level of a cell
+pub const MAX_INDENT: u8 = 15;
+
+fn is_zero_indent(indent: &u8) -> bool {
+    *indent == 0
 }
 
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]

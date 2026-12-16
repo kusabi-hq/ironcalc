@@ -77,6 +77,16 @@ fn push_formula_rewrites(diff_list: &mut Vec<Diff>, rewrites: FormulaRewrites) {
     }
 }
 
+fn indent(value: &str) -> Result<u8, String> {
+    match value.trim().parse::<u8>() {
+        Ok(n) if n <= crate::types::MAX_INDENT => Ok(n),
+        _ => Err(format!(
+            "Invalid value for indent: '{value}', it must be a number from 0 to {}.",
+            crate::types::MAX_INDENT
+        )),
+    }
+}
+
 fn boolean(value: &str) -> Result<bool, String> {
     match value {
         "true" => Ok(true),
@@ -192,6 +202,17 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
                 style.alignment = Some(alignment)
             }
         },
+        "alignment.indent" => {
+            let indent = indent(value)?;
+            let mut alignment = style.alignment.take().unwrap_or_default();
+            alignment.indent = indent;
+            // An indent shows with a left, right or distributed alignment: Excel changes
+            // general to left when the first level is set
+            if indent > 0 && alignment.horizontal == HorizontalAlignment::General {
+                alignment.horizontal = HorizontalAlignment::Left;
+            }
+            style.alignment = Some(alignment);
+        }
         _ => {
             return Err(format!("Invalid style path: '{style_path}'."));
         }
