@@ -20,7 +20,11 @@ fn rss_mb() -> f64 {
         .args(["-o", "rss=", "-p", &pid])
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().unwrap_or(0.0) / 1024.0
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<f64>()
+        .unwrap_or(0.0)
+        / 1024.0
 }
 
 fn scale() -> CfRuleInput {
@@ -72,8 +76,12 @@ fn cf_perf() {
     let base = rss_mb();
 
     let t = Instant::now();
-    m.add_conditional_formatting(0, "A1:A100000", scale()).unwrap();
-    println!("colour scale on one column of {ROWS} rows, added: {:?}", t.elapsed());
+    m.add_conditional_formatting(0, "A1:A100000", scale())
+        .unwrap();
+    println!(
+        "colour scale on one column of {ROWS} rows, added: {:?}",
+        t.elapsed()
+    );
 
     let t = Instant::now();
     m.set_user_input(0, 500, 1, "123456").unwrap();
@@ -83,8 +91,13 @@ fn cf_perf() {
     println!("change a cell outside every rule: {:?}", t.elapsed());
 
     let t = Instant::now();
-    m.add_conditional_formatting(0, "A1:T100000", scale()).unwrap();
-    println!("colour scale on all {} cells, added: {:?}", ROWS * COLUMNS, t.elapsed());
+    m.add_conditional_formatting(0, "A1:T100000", scale())
+        .unwrap();
+    println!(
+        "colour scale on all {} cells, added: {:?}",
+        ROWS * COLUMNS,
+        t.elapsed()
+    );
     println!("memory added: {:.0} MB", rss_mb() - base);
 
     let t = Instant::now();
@@ -117,7 +130,10 @@ fn cf_perf() {
         },
     )
     .unwrap();
-    println!("memory with three rules over 2M cells: {:.0} MB more", rss_mb() - base);
+    println!(
+        "memory with three rules over 2M cells: {:.0} MB more",
+        rss_mb() - base
+    );
     let mut frames: Vec<_> = (0..200).map(|i| frame(&m, 1 + i * 400)).collect();
     frames.sort();
     println!(

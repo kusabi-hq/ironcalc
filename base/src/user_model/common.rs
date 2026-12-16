@@ -1296,7 +1296,12 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
+        let old_rules = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .conditional_formatting
+            .clone();
         let rewrites = self.model.insert_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
@@ -1331,7 +1336,12 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
+        let old_rules = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .conditional_formatting
+            .clone();
         let rewrites = self
             .model
             .insert_columns_tracked(sheet, column, column_count)?;
@@ -1401,7 +1411,12 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
+        let old_rules = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .conditional_formatting
+            .clone();
         let rewrites = self.model.delete_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
@@ -1486,7 +1501,12 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
+        let old_rules = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .conditional_formatting
+            .clone();
         let rewrites = self
             .model
             .delete_columns_tracked(sheet, column, column_count)?;
@@ -1535,7 +1555,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
+        let old_rules = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .conditional_formatting
+            .clone();
         self.model
             .move_columns_action(sheet, column, column_count, new_delta)?;
 
@@ -1580,7 +1605,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        let old_rules = self.model.workbook.worksheet(sheet)?.conditional_formatting.clone();
+        let old_rules = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .conditional_formatting
+            .clone();
         self.model
             .move_rows_action(sheet, row, row_count, new_delta)?;
 

@@ -1190,8 +1190,9 @@ fn load_kept_xml(ws: &XmlNode) -> WorksheetKeptXml {
         cf_priority_top,
         sheet_pr,
         // The outline levels are the rows' and columns': they are written from them
-        sheet_format_pr: element("sheetFormatPr")
-            .map(|xml| strip_attribute(&strip_attribute(&xml, "outlineLevelRow"), "outlineLevelCol")),
+        sheet_format_pr: element("sheetFormatPr").map(|xml| {
+            strip_attribute(&strip_attribute(&xml, "outlineLevelRow"), "outlineLevelCol")
+        }),
         sheet_protection: element("sheetProtection"),
         phonetic_pr: element("phoneticPr"),
         data_validations: element("dataValidations"),

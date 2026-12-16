@@ -2,9 +2,9 @@
 
 mod average;
 mod cell_is;
-mod perf;
 mod duplicates;
 mod formula;
+mod perf;
 mod priority;
 mod stop_if_true;
 mod text;

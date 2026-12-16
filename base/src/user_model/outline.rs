@@ -28,7 +28,12 @@ fn put(map: &mut OutlineMap, i: i32, s: OutlineState) {
 
 /// The indices of the details of the group of the summary row (or column) `summary`:
 /// the neighbours on the side of the details, that have a higher level
-fn detail_span(map: &OutlineMap, summary: i32, summary_after: bool, max: i32) -> Option<(i32, i32)> {
+fn detail_span(
+    map: &OutlineMap,
+    summary: i32,
+    summary_after: bool,
+    max: i32,
+) -> Option<(i32, i32)> {
     let level = state(map, summary).level;
     let step = if summary_after { -1 } else { 1 };
     let mut i = summary + step;
@@ -159,7 +164,14 @@ impl UserModel<'_> {
                         let still = detail_span(map, i, summary_after, max)
                             .is_some_and(|(a, _)| state(map, a).hidden);
                         if !still {
-                            put(map, i, OutlineState { collapsed: false, ..s });
+                            put(
+                                map,
+                                i,
+                                OutlineState {
+                                    collapsed: false,
+                                    ..s
+                                },
+                            );
                         }
                     }
                 }
@@ -283,22 +295,42 @@ impl UserModel<'_> {
 
     /// The outline level of a row, 0 to 7
     pub fn get_row_outline_level(&self, sheet: u32, row: i32) -> Result<u8, String> {
-        Ok(self.model.workbook.worksheet(sheet)?.get_row_outline(row).level)
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .get_row_outline(row)
+            .level)
     }
 
     /// Whether a row is the summary row of a collapsed group
     pub fn is_row_collapsed(&self, sheet: u32, row: i32) -> Result<bool, String> {
-        Ok(self.model.workbook.worksheet(sheet)?.get_row_outline(row).collapsed)
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .get_row_outline(row)
+            .collapsed)
     }
 
     /// The outline level of a column, 0 to 7
     pub fn get_column_outline_level(&self, sheet: u32, column: i32) -> Result<u8, String> {
-        Ok(self.model.workbook.worksheet(sheet)?.get_column_outline(column).level)
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .get_column_outline(column)
+            .level)
     }
 
     /// Whether a column is the summary column of a collapsed group
     pub fn is_column_collapsed(&self, sheet: u32, column: i32) -> Result<bool, String> {
-        Ok(self.model.workbook.worksheet(sheet)?.get_column_outline(column).collapsed)
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .get_column_outline(column)
+            .collapsed)
     }
 
     /// The highest outline levels in use: rows and columns
@@ -316,7 +348,12 @@ impl UserModel<'_> {
 
     /// Sets where the summary of the groups is: below the details of rows, right of those of
     /// columns
-    pub fn set_outline_summary(&mut self, sheet: u32, below: bool, right: bool) -> Result<(), String> {
+    pub fn set_outline_summary(
+        &mut self,
+        sheet: u32,
+        below: bool,
+        right: bool,
+    ) -> Result<(), String> {
         let ws = self.model.workbook.worksheet_mut(sheet)?;
         let diff = Diff::SetOutlineSummary {
             sheet,

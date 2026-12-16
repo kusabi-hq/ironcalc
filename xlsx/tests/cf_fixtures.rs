@@ -67,7 +67,9 @@ fn snapshot(path: &str) -> String {
     for sheet in 0..model.workbook.worksheets.len() as u32 {
         for row in 1..=300 {
             for column in 1..=60 {
-                let e = model.get_extended_style_for_cell(sheet, row, column).unwrap();
+                let e = model
+                    .get_extended_style_for_cell(sheet, row, column)
+                    .unwrap();
                 if e.icon.is_some() || e.data_bar.is_some() || e.rating.is_some() {
                     styled += 1;
                 }
@@ -94,6 +96,9 @@ fn rules_show_what_they_showed() {
         if name.starts_with("hanare/") && !expected.contains(name) {
             continue;
         }
-        assert!(expected.contains(line), "changed: {line}\nexpected:\n{expected}");
+        assert!(
+            expected.contains(line),
+            "changed: {line}\nexpected:\n{expected}"
+        );
     }
 }

@@ -14,9 +14,12 @@ fn indent_round_trips() {
         width: 1,
         height: 1,
     };
-    m.update_range_style(&a(1), "alignment.indent", "5").unwrap();
-    m.update_range_style(&a(2), "alignment.horizontal", "right").unwrap();
-    m.update_range_style(&a(2), "alignment.indent", "15").unwrap();
+    m.update_range_style(&a(1), "alignment.indent", "5")
+        .unwrap();
+    m.update_range_style(&a(2), "alignment.horizontal", "right")
+        .unwrap();
+    m.update_range_style(&a(2), "alignment.indent", "15")
+        .unwrap();
     let bytes = save_bytes(m.get_model());
     let styles = part(&bytes, "xl/styles.xml");
     assert!(styles.contains(" indent=\"5\""), "{styles}");

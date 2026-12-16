@@ -38,11 +38,7 @@ fn with_rule(range: &str) -> UserModel<'static> {
 
 /// Runs `action`, and checks it, its undo and its redo, in this model and in one that gets
 /// the queued diffs
-fn check(
-    range: &str,
-    action: impl Fn(&mut UserModel),
-    after: &[&str],
-) {
+fn check(range: &str, action: impl Fn(&mut UserModel), after: &[&str]) {
     let mut m = with_rule(range);
     let mut remote = new_empty_user_model();
     let setup = m.flush_send_queue();

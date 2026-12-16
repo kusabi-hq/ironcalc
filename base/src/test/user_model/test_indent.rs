@@ -25,7 +25,9 @@ fn indent_is_set_for_a_range_and_undone() {
         width: 2,
         height: 2,
     };
-    model.update_range_style(&range, "alignment.indent", "3").unwrap();
+    model
+        .update_range_style(&range, "alignment.indent", "3")
+        .unwrap();
     for (r, c) in [(1, 1), (1, 2), (2, 1), (2, 2)] {
         assert_eq!(indent_of(&model, r, c), 3);
     }
@@ -38,9 +40,14 @@ fn indent_is_set_for_a_range_and_undone() {
     model
         .update_range_style(&range, "alignment.horizontal", "right")
         .unwrap();
-    model.update_range_style(&range, "alignment.indent", "15").unwrap();
+    model
+        .update_range_style(&range, "alignment.indent", "15")
+        .unwrap();
     let alignment = model.get_cell_style(0, 2, 2).unwrap().alignment.unwrap();
-    assert_eq!((alignment.horizontal, alignment.indent), (HorizontalAlignment::Right, 15));
+    assert_eq!(
+        (alignment.horizontal, alignment.indent),
+        (HorizontalAlignment::Right, 15)
+    );
 
     model.undo().unwrap();
     assert_eq!(indent_of(&model, 2, 2), 3);
@@ -53,7 +60,9 @@ fn indent_is_set_for_a_range_and_undone() {
     assert_eq!(indent_of(&model, 2, 2), 15);
 
     // Zero takes it off
-    model.update_range_style(&range, "alignment.indent", "0").unwrap();
+    model
+        .update_range_style(&range, "alignment.indent", "0")
+        .unwrap();
     assert_eq!(indent_of(&model, 2, 2), 0);
 }
 
@@ -68,7 +77,12 @@ fn indent_is_limited_to_fifteen() {
         height: 1,
     };
     for bad in ["16", "-1", "x", "", "255"] {
-        assert!(model.update_range_style(&range, "alignment.indent", bad).is_err(), "{bad}");
+        assert!(
+            model
+                .update_range_style(&range, "alignment.indent", bad)
+                .is_err(),
+            "{bad}"
+        );
     }
     assert_eq!(indent_of(&model, 1, 1), 0);
 }
@@ -84,7 +98,9 @@ fn indent_travels_in_the_diffs() {
         width: 1,
         height: 3,
     };
-    model.update_range_style(&range, "alignment.indent", "4").unwrap();
+    model
+        .update_range_style(&range, "alignment.indent", "4")
+        .unwrap();
     let step = model.flush_send_queue();
     model.undo().unwrap();
     let undo = model.flush_send_queue();

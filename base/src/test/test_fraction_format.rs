@@ -86,9 +86,15 @@ fn text_format_on_a_number_shows_it_as_typed() {
 #[test]
 fn text_function_and_cells() {
     let mut model = new_empty_model();
-    model.set_user_input(0, 1, 1, "=TEXT(1.25,\"# ?/?\")".to_string()).unwrap();
-    model.set_user_input(0, 2, 1, "=TEXT(3.14159,\"# ??/??\")".to_string()).unwrap();
-    model.set_user_input(0, 3, 1, "=TEXT(2.5,\"@\")".to_string()).unwrap();
+    model
+        .set_user_input(0, 1, 1, "=TEXT(1.25,\"# ?/?\")".to_string())
+        .unwrap();
+    model
+        .set_user_input(0, 2, 1, "=TEXT(3.14159,\"# ??/??\")".to_string())
+        .unwrap();
+    model
+        .set_user_input(0, 3, 1, "=TEXT(2.5,\"@\")".to_string())
+        .unwrap();
     model.evaluate();
     assert_eq!(model.get_formatted_cell_value(0, 1, 1).unwrap(), "1 1/4");
     assert_eq!(model.get_formatted_cell_value(0, 2, 1).unwrap(), "3 14/99");

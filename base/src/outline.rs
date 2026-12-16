@@ -98,7 +98,8 @@ impl Worksheet {
                         if *state != OutlineState::default() {
                             self.rows.push(Row {
                                 r: row,
-                                height: constants::DEFAULT_ROW_HEIGHT / constants::ROW_HEIGHT_FACTOR,
+                                height: constants::DEFAULT_ROW_HEIGHT
+                                    / constants::ROW_HEIGHT_FACTOR,
                                 custom_format: false,
                                 custom_height: false,
                                 s: 0,
@@ -161,7 +162,11 @@ impl Worksheet {
                 i + at
             }
             None => {
-                let i = self.cols.iter().position(|c| c.min > column).unwrap_or(self.cols.len());
+                let i = self
+                    .cols
+                    .iter()
+                    .position(|c| c.min > column)
+                    .unwrap_or(self.cols.len());
                 self.cols.insert(
                     i,
                     Col {

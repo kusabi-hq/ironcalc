@@ -185,10 +185,12 @@ impl<'a> Model<'a> {
             order.sort_by_key(|&i| rules[i].priority);
             prepared.order = order;
             prepared.bounds = prepared.rules.iter().fold(None, |acc, p| {
-                p.ranges.iter().fold(acc, |acc, &(r1, c1, r2, c2)| match acc {
-                    None => Some((r1, c1, r2, c2)),
-                    Some((a, b, c, d)) => Some((a.min(r1), b.min(c1), c.max(r2), d.max(c2))),
-                })
+                p.ranges
+                    .iter()
+                    .fold(acc, |acc, &(r1, c1, r2, c2)| match acc {
+                        None => Some((r1, c1, r2, c2)),
+                        Some((a, b, c, d)) => Some((a.min(r1), b.min(c1), c.max(r2), d.max(c2))),
+                    })
             });
         }
         self.cf_state = state;
@@ -308,8 +310,8 @@ impl<'a> Model<'a> {
                 is_gradient,
                 show_value,
             } => {
-                let volatile = min.as_ref().is_some_and(has_formula)
-                    || max.as_ref().is_some_and(has_formula);
+                let volatile =
+                    min.as_ref().is_some_and(has_formula) || max.as_ref().is_some_and(has_formula);
                 let values = self.cf_numbers(sheet, ranges);
                 if values.is_empty() {
                     return (CfKind::Never, false, volatile);
@@ -875,7 +877,8 @@ impl<'a> Model<'a> {
             }
             CfKind::Average { avg, above, dxf_id } => {
                 let v = number?;
-                ((*above && v > *avg) || (!*above && v < *avg)).then_some(CfCellResult::Dxf(*dxf_id))
+                ((*above && v > *avg) || (!*above && v < *avg))
+                    .then_some(CfCellResult::Dxf(*dxf_id))
             }
             CfKind::TopN {
                 threshold,
@@ -883,7 +886,11 @@ impl<'a> Model<'a> {
                 dxf_id,
             } => {
                 let v = number?;
-                let matches = if *bottom { v <= *threshold } else { v >= *threshold };
+                let matches = if *bottom {
+                    v <= *threshold
+                } else {
+                    v >= *threshold
+                };
                 matches.then_some(CfCellResult::Dxf(*dxf_id))
             }
             CfKind::Text {

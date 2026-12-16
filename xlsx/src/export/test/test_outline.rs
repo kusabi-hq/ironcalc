@@ -16,7 +16,12 @@ fn grouped_model() -> UserModel<'static> {
     m
 }
 
-type Outline = (Vec<(i32, OutlineState)>, Vec<(i32, OutlineState)>, bool, bool);
+type Outline = (
+    Vec<(i32, OutlineState)>,
+    Vec<(i32, OutlineState)>,
+    bool,
+    bool,
+);
 
 fn outline(model: &ironcalc_base::Model) -> Outline {
     let ws = &model.workbook.worksheets[0];
@@ -28,7 +33,12 @@ fn outline(model: &ironcalc_base::Model) -> Outline {
         .map(|c| (c, ws.get_column_outline(c)))
         .filter(|(_, s)| *s != OutlineState::default())
         .collect();
-    (rows, cols, ws.outline_summary_below, ws.outline_summary_right)
+    (
+        rows,
+        cols,
+        ws.outline_summary_below,
+        ws.outline_summary_right,
+    )
 }
 
 #[test]
@@ -40,7 +50,10 @@ fn grouping_is_saved_and_read_back() {
     let xml = part(&bytes, "xl/worksheets/sheet1.xml");
     assert!(xml.contains("outlineLevelRow=\"2\""), "{xml}");
     assert!(xml.contains("outlineLevelCol=\"2\""), "{xml}");
-    assert!(xml.contains("<outlinePr summaryBelow=\"0\" summaryRight=\"0\"/>"), "{xml}");
+    assert!(
+        xml.contains("<outlinePr summaryBelow=\"0\" summaryRight=\"0\"/>"),
+        "{xml}"
+    );
     assert!(xml.contains("outlineLevel=\"2\""));
     assert!(xml.contains("collapsed=\"1\""));
     let again = roundtrip(m.get_model());
@@ -55,7 +68,10 @@ fn default_summary_writes_no_outline_pr() {
     m.group_rows(0, 2, 3).unwrap();
     let xml = part(&save_bytes(m.get_model()), "xl/worksheets/sheet1.xml");
     assert!(!xml.contains("outlinePr"));
-    assert!(xml.contains("<sheetFormatPr defaultRowHeight=\"15\" outlineLevelRow=\"1\"/>"), "{xml}");
+    assert!(
+        xml.contains("<sheetFormatPr defaultRowHeight=\"15\" outlineLevelRow=\"1\"/>"),
+        "{xml}"
+    );
 }
 
 #[test]
@@ -69,7 +85,12 @@ fn fixtures_with_outline_attributes_round_trip() {
             return;
         };
         let again = roundtrip(&model);
-        for (a, b) in model.workbook.worksheets.iter().zip(&again.workbook.worksheets) {
+        for (a, b) in model
+            .workbook
+            .worksheets
+            .iter()
+            .zip(&again.workbook.worksheets)
+        {
             assert_eq!(a.rows.len(), b.rows.len(), "{name}");
             for (x, y) in a.rows.iter().zip(&b.rows) {
                 assert_eq!(

@@ -12,7 +12,9 @@ use crate::import::{load_from_xlsx, load_from_xlsx_bytes};
 pub fn fixtures_dir() -> Option<std::path::PathBuf> {
     let dir = match std::env::var("HANARE_XLSX_FIXTURES") {
         Ok(dir) => std::path::PathBuf::from(dir),
-        Err(_) => std::path::PathBuf::from("/Users/connormehlich/Documents/GitHub/hanare/e2e/fixtures/xlsx"),
+        Err(_) => std::path::PathBuf::from(
+            "/Users/connormehlich/Documents/GitHub/hanare/e2e/fixtures/xlsx",
+        ),
     };
     dir.is_dir().then_some(dir)
 }

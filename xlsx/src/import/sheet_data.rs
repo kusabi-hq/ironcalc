@@ -320,7 +320,10 @@ impl SheetDataReader<'_, '_> {
             // The height of the row is always the visible height of the row.
             // If custom_height is false the height was computed automatically,
             // for example because a cell has many lines or a larger font.
-            if custom_height || custom_format || style != 0 || has_height_attribute
+            if custom_height
+                || custom_format
+                || style != 0
+                || has_height_attribute
                 || hidden
                 || outline_level > 0
                 || collapsed

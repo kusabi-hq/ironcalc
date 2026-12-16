@@ -215,7 +215,10 @@ pub enum CfRule {
     ///
     /// This variant is the last one of the enum so that the encoding of the rules queued by
     /// older versions is unchanged.
-    Unsupported { xml: String, x14: bool },
+    Unsupported {
+        xml: String,
+        x14: bool,
+    },
 }
 
 /// A rule the fork reads, with the text it was read from. A save writes the text back as it

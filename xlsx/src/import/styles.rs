@@ -569,7 +569,8 @@ pub(super) fn parse_dxf(
                     .attribute("indent")
                     .and_then(|i| i.parse::<u32>().ok())
                     .unwrap_or(0)
-                    .min(ironcalc_base::types::MAX_INDENT as u32) as u8;
+                    .min(ironcalc_base::types::MAX_INDENT as u32)
+                    as u8;
                 alignment = Some(Alignment {
                     horizontal,
                     vertical,

@@ -191,8 +191,18 @@ fn get_sheet_pr(worksheet: &Worksheet) -> String {
 /// `<sheetFormatPr>`: what was read, with the outline levels of the rows and columns, which
 /// are the highest ones in use
 fn get_sheet_format_pr(worksheet: &Worksheet) -> String {
-    let level_row = worksheet.rows.iter().map(|r| r.outline_level).max().unwrap_or(0);
-    let level_col = worksheet.cols.iter().map(|c| c.outline_level).max().unwrap_or(0);
+    let level_row = worksheet
+        .rows
+        .iter()
+        .map(|r| r.outline_level)
+        .max()
+        .unwrap_or(0);
+    let level_col = worksheet
+        .cols
+        .iter()
+        .map(|c| c.outline_level)
+        .max()
+        .unwrap_or(0);
     let mut levels = String::new();
     if level_row > 0 {
         levels.push_str(&format!(" outlineLevelRow=\"{level_row}\""));
@@ -211,7 +221,11 @@ fn get_sheet_format_pr(worksheet: &Worksheet) -> String {
             }
             match xml.find('>') {
                 Some(end) => {
-                    let at = if xml[..end].ends_with('/') { end - 1 } else { end };
+                    let at = if xml[..end].ends_with('/') {
+                        end - 1
+                    } else {
+                        end
+                    };
                     format!("{}{levels}{}", &xml[..at], &xml[at..])
                 }
                 None => xml,
@@ -296,7 +310,11 @@ pub(crate) fn get_worksheet_xml(
         } else {
             String::new()
         };
-        let collapsed = if col.collapsed { " collapsed=\"1\"" } else { "" };
+        let collapsed = if col.collapsed {
+            " collapsed=\"1\""
+        } else {
+            ""
+        };
         cols_str.push(format!(
             "<col min=\"{min}\" max=\"{max}\" width=\"{width}\" customWidth=\"{custom_width}\"{column_style}{hidden}{outline}{collapsed}/>"
         ));
@@ -774,8 +792,10 @@ pub(crate) fn get_worksheet_xml(
         format!(r#"<selection activeCell="{active_cell}" sqref="{sqref}"/>"#)
     };
 
-    let (cf_sections, cf_ext_lst) =
-        get_conditional_formatting_xml(&worksheet.conditional_formatting, worksheet.kept_xml.cf_priority_top);
+    let (cf_sections, cf_ext_lst) = get_conditional_formatting_xml(
+        &worksheet.conditional_formatting,
+        worksheet.kept_xml.cf_priority_top,
+    );
 
     let hyperlinks_section = get_hyperlinks_section(worksheet);
 

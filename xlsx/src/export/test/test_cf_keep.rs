@@ -21,7 +21,11 @@ fn sheet_parts(bytes: &[u8]) -> Vec<String> {
         .iter()
         .map(|n| {
             let mut text = String::new();
-            archive.by_name(n).unwrap().read_to_string(&mut text).unwrap();
+            archive
+                .by_name(n)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
             text
         })
         .collect()
@@ -60,7 +64,10 @@ fn x14_rules(sheets: &[String]) -> Vec<String> {
         let mut rest = xml.as_str();
         while let Some(i) = rest.find("<x14:cfRule") {
             rest = &rest[i..];
-            let end = rest.find("</x14:cfRule>").map(|e| e + "</x14:cfRule>".len()).unwrap();
+            let end = rest
+                .find("</x14:cfRule>")
+                .map(|e| e + "</x14:cfRule>".len())
+                .unwrap();
             rules.push(rest[..end].to_string());
             rest = &rest[end..];
         }
@@ -160,8 +167,14 @@ fn unknown_rules_come_back_unchanged() {
     let model = Model::from_workbook(workbook, "en").unwrap();
     let rules = &model.workbook.worksheets[0].conditional_formatting;
     assert_eq!(rules.len(), 2);
-    assert!(matches!(rules[0].cf_rule, CfRule::Unsupported { x14: false, .. }));
-    assert!(matches!(rules[1].cf_rule, CfRule::Unsupported { x14: true, .. }));
+    assert!(matches!(
+        rules[0].cf_rule,
+        CfRule::Unsupported { x14: false, .. }
+    ));
+    assert!(matches!(
+        rules[1].cf_rule,
+        CfRule::Unsupported { x14: true, .. }
+    ));
     assert_eq!(rules[0].range, "B2:B5");
     assert_eq!(rules[1].range, "C3:C6");
 
@@ -188,7 +201,8 @@ fn unknown_rules_move_with_their_cells() {
         X14_UNKNOWN,
     );
     let workbook = load_from_xlsx_bytes(&bytes, "m", "en", "UTC").unwrap();
-    let mut model = ironcalc_base::UserModel::from_model(Model::from_workbook(workbook, "en").unwrap());
+    let mut model =
+        ironcalc_base::UserModel::from_model(Model::from_workbook(workbook, "en").unwrap());
     model.insert_rows(0, 1, 2).unwrap();
     model.delete_columns(0, 1, 1).unwrap();
     let saved = save_bytes(model.get_model());

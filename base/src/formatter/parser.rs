@@ -490,7 +490,9 @@ fn extract_fraction(tokens: &mut Vec<TextToken>) -> bool {
             loop {
                 match tokens.get(end) {
                     Some(TextToken::Literal(c @ '1'..='9')) => {
-                        value = value.saturating_mul(10).saturating_add(*c as u32 - '0' as u32);
+                        value = value
+                            .saturating_mul(10)
+                            .saturating_add(*c as u32 - '0' as u32);
                     }
                     // The lexer reads a 0 as a placeholder
                     Some(TextToken::Digit(d)) if d.kind == '0' => {

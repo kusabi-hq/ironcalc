@@ -325,8 +325,10 @@ impl<'a> UserModel<'a> {
                 }
                 Diff::RestoreConditionalFormatting { sheet, rules } => {
                     needs_evaluation = true;
-                    self.model.workbook.worksheet_mut(*sheet)?.conditional_formatting =
-                        rules.clone();
+                    self.model
+                        .workbook
+                        .worksheet_mut(*sheet)?
+                        .conditional_formatting = rules.clone();
                 }
                 Diff::SetOutline {
                     sheet,

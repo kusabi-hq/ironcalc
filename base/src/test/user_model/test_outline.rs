@@ -8,7 +8,8 @@ fn model() -> UserModel<'static> {
 }
 
 fn levels(m: &UserModel, rows: std::ops::RangeInclusive<i32>) -> Vec<u8> {
-    rows.map(|r| m.get_row_outline_level(0, r).unwrap()).collect()
+    rows.map(|r| m.get_row_outline_level(0, r).unwrap())
+        .collect()
 }
 
 fn hidden(m: &UserModel, rows: std::ops::RangeInclusive<i32>) -> Vec<bool> {
@@ -60,14 +61,23 @@ fn collapse_and_expand_rows_nested() {
     m.group_rows(0, 4, 5).unwrap();
     // Collapse the inner group: its summary row is 6
     m.collapse_rows(0, 6).unwrap();
-    assert_eq!(hidden(&m, 1..=9), vec![false, false, false, true, true, false, false, false, false]);
+    assert_eq!(
+        hidden(&m, 1..=9),
+        vec![false, false, false, true, true, false, false, false, false]
+    );
     assert!(m.is_row_collapsed(0, 6).unwrap());
     // Collapse the outer group: all of 2..=8 hide
     m.collapse_rows(0, 9).unwrap();
-    assert_eq!(hidden(&m, 1..=9), vec![false, true, true, true, true, true, true, true, false]);
+    assert_eq!(
+        hidden(&m, 1..=9),
+        vec![false, true, true, true, true, true, true, true, false]
+    );
     // Expand the outer one: the inner stays collapsed
     m.expand_rows(0, 9).unwrap();
-    assert_eq!(hidden(&m, 1..=9), vec![false, false, false, true, true, false, false, false, false]);
+    assert_eq!(
+        hidden(&m, 1..=9),
+        vec![false, false, false, true, true, false, false, false, false]
+    );
     assert!(!m.is_row_collapsed(0, 9).unwrap());
     assert!(m.is_row_collapsed(0, 6).unwrap());
     m.expand_rows(0, 6).unwrap();
@@ -76,7 +86,10 @@ fn collapse_and_expand_rows_nested() {
     assert!(m.collapse_rows(0, 1).is_err());
     // Undo, redo
     m.undo().unwrap();
-    assert_eq!(hidden(&m, 1..=9), vec![false, false, false, true, true, false, false, false, false]);
+    assert_eq!(
+        hidden(&m, 1..=9),
+        vec![false, false, false, true, true, false, false, false, false]
+    );
     m.undo().unwrap();
     m.undo().unwrap();
     m.undo().unwrap();
@@ -95,7 +108,10 @@ fn summary_above_and_columns() {
     m.group_rows(0, 3, 5).unwrap();
     // summary row above: row 2
     m.collapse_rows(0, 2).unwrap();
-    assert_eq!(hidden(&m, 1..=6), vec![false, false, true, true, true, false]);
+    assert_eq!(
+        hidden(&m, 1..=6),
+        vec![false, false, true, true, true, false]
+    );
     m.expand_rows(0, 2).unwrap();
     m.group_columns(0, 4, 6).unwrap();
     m.collapse_columns(0, 3).unwrap();
@@ -131,10 +147,16 @@ fn level_buttons() {
     m.group_rows(0, 2, 8).unwrap();
     m.group_rows(0, 4, 5).unwrap();
     m.show_row_outline_level(0, 1).unwrap();
-    assert_eq!(hidden(&m, 1..=9), vec![false, true, true, true, true, true, true, true, false]);
+    assert_eq!(
+        hidden(&m, 1..=9),
+        vec![false, true, true, true, true, true, true, true, false]
+    );
     assert!(m.is_row_collapsed(0, 9).unwrap());
     m.show_row_outline_level(0, 2).unwrap();
-    assert_eq!(hidden(&m, 1..=9), vec![false, false, false, true, true, false, false, false, false]);
+    assert_eq!(
+        hidden(&m, 1..=9),
+        vec![false, false, false, true, true, false, false, false, false]
+    );
     assert!(!m.is_row_collapsed(0, 9).unwrap());
     assert!(m.is_row_collapsed(0, 6).unwrap());
     m.show_row_outline_level(0, 3).unwrap();
