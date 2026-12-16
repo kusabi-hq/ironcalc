@@ -19,6 +19,7 @@ mod test_displace_reference;
 mod test_duplicate_sheet;
 mod test_dynamic_arrays;
 mod test_evaluation;
+mod test_filter;
 mod test_fn_formulatext;
 mod test_general;
 mod test_grid_lines;

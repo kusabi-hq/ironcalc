@@ -55,7 +55,7 @@ pub struct SortOptions {
 
 /// A letter of a text, with what makes it differ from its base letter
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Element {
+pub(crate) struct Element {
     /// The class of the character in the high bits and its base letter, digit or code
     /// below: spaces, then punctuation and symbols, then digits, then letters
     primary: u32,
@@ -66,7 +66,7 @@ struct Element {
 }
 
 #[derive(Debug, Clone)]
-enum SortValue {
+pub(crate) enum SortValue {
     Blank,
     Number(f64),
     Text(Vec<Element>),
@@ -232,7 +232,12 @@ fn compare_elements(left: &[Element], right: &[Element], case_sensitive: bool) -
         })
 }
 
-fn compare_values(left: &SortValue, right: &SortValue, descending: bool, case: bool) -> Ordering {
+pub(crate) fn compare_values(
+    left: &SortValue,
+    right: &SortValue,
+    descending: bool,
+    case: bool,
+) -> Ordering {
     // Empty cells are last in both directions
     match (left, right) {
         (SortValue::Blank, SortValue::Blank) => return Ordering::Equal,
@@ -256,7 +261,7 @@ fn compare_values(left: &SortValue, right: &SortValue, descending: bool, case: b
     }
 }
 
-fn sort_value(cell: Option<&Cell>, shared_strings: &[String]) -> SortValue {
+pub(crate) fn sort_value(cell: Option<&Cell>, shared_strings: &[String]) -> SortValue {
     let from_result = |v: &FormulaValue| match v {
         FormulaValue::Unevaluated => SortValue::Blank,
         FormulaValue::Boolean(b) => SortValue::Boolean(*b),

@@ -54,6 +54,7 @@ mod constants;
 mod cut_paste;
 mod dependencies;
 mod evaluation;
+mod filter;
 mod functions;
 mod implicit_intersection;
 pub mod links;
@@ -74,6 +75,7 @@ mod test;
 #[cfg(any(test, feature = "mock_time"))]
 pub mod mock_time;
 
+pub use filter::{FilterValue, FilterValues, MAX_FILTER_VALUES};
 pub use locale::get_supported_locales;
 pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;

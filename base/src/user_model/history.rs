@@ -6,7 +6,8 @@ use crate::{
     actions::{CellFormulaRewrite, NameFormulaRewrite},
     cf_types::CfRule,
     types::{
-        Cell, Col, Color, Link, MergedCell, Row, SheetState, Style, StyleIncludes, Theme, Worksheet,
+        AutoFilter, Cell, Col, Color, Link, MergedCell, Row, SheetState, Style, StyleIncludes,
+        Theme, Worksheet,
     },
 };
 
@@ -352,6 +353,13 @@ pub(crate) enum Diff {
         column: i32,
         width: i32,
         permutation: Vec<u32>,
+    },
+    /// Sets or removes the filter of a sheet (`None` is no filter) and the way it is
+    /// written, with the conditions of each column.
+    SetAutoFilter {
+        sheet: u32,
+        old_value: Box<Option<AutoFilter>>,
+        new_value: Box<Option<AutoFilter>>,
     },
 }
 

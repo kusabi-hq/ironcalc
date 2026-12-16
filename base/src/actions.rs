@@ -781,6 +781,66 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
+    pub(crate) fn insert_rows_tracked(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        row_count: i32,
+    ) -> Result<FormulaRewrites, String> {
+        let rewrites = self.insert_rows_tracked_inner(sheet, row, row_count)?;
+        self.displace_sheet_filters(crate::ReferenceChange::InsertRows {
+            sheet,
+            row,
+            count: row_count,
+        })?;
+        Ok(rewrites)
+    }
+
+    pub(crate) fn delete_rows_tracked(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        row_count: i32,
+    ) -> Result<FormulaRewrites, String> {
+        let rewrites = self.delete_rows_tracked_inner(sheet, row, row_count)?;
+        self.displace_sheet_filters(crate::ReferenceChange::DeleteRows {
+            sheet,
+            row,
+            count: row_count,
+        })?;
+        Ok(rewrites)
+    }
+
+    pub(crate) fn insert_columns_tracked(
+        &mut self,
+        sheet: u32,
+        column: i32,
+        column_count: i32,
+    ) -> Result<FormulaRewrites, String> {
+        let rewrites = self.insert_columns_tracked_inner(sheet, column, column_count)?;
+        self.displace_sheet_filters(crate::ReferenceChange::InsertColumns {
+            sheet,
+            column,
+            count: column_count,
+        })?;
+        Ok(rewrites)
+    }
+
+    pub(crate) fn delete_columns_tracked(
+        &mut self,
+        sheet: u32,
+        column: i32,
+        column_count: i32,
+    ) -> Result<FormulaRewrites, String> {
+        let rewrites = self.delete_columns_tracked_inner(sheet, column, column_count)?;
+        self.displace_sheet_filters(crate::ReferenceChange::DeleteColumns {
+            sheet,
+            column,
+            count: column_count,
+        })?;
+        Ok(rewrites)
+    }
+
     /// Inserts one or more new columns into the model at the specified index.
     ///
     /// This method shifts existing columns to the right to make space for the new columns.
@@ -800,7 +860,7 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
-    pub(crate) fn insert_columns_tracked(
+    fn insert_columns_tracked_inner(
         &mut self,
         sheet: u32,
         column: i32,
@@ -933,7 +993,7 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
-    pub(crate) fn delete_columns_tracked(
+    fn delete_columns_tracked_inner(
         &mut self,
         sheet: u32,
         column: i32,
@@ -1218,7 +1278,7 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
-    pub(crate) fn insert_rows_tracked(
+    fn insert_rows_tracked_inner(
         &mut self,
         sheet: u32,
         row: i32,
@@ -1336,7 +1396,7 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
-    pub(crate) fn delete_rows_tracked(
+    fn delete_rows_tracked_inner(
         &mut self,
         sheet: u32,
         row: i32,

@@ -79,6 +79,32 @@ fn change_of(diff: &Diff) -> Change {
             width: *width,
             height: *height,
         }),
+        // The rows a filter hides are the ones SUBTOTAL skips as filtered
+        Diff::SetAutoFilter {
+            sheet,
+            old_value,
+            new_value,
+        } => {
+            let rows = |f: &Option<crate::types::AutoFilter>| {
+                f.as_ref()
+                    .and_then(|f| crate::filter::FilterArea::of(f).ok())
+                    .map(|a| (a.header_row, a.last_row))
+            };
+            match (rows(old_value), rows(new_value)) {
+                (None, None) => Change::None,
+                (a, b) => {
+                    let first = a.map(|x| x.0).into_iter().chain(b.map(|x| x.0)).min().unwrap_or(1);
+                    let last = a.map(|x| x.1).into_iter().chain(b.map(|x| x.1)).max().unwrap_or(1);
+                    Change::Area(Area {
+                        sheet: *sheet,
+                        row: first,
+                        column: 1,
+                        width: crate::constants::LAST_COLUMN,
+                        height: last - first + 1,
+                    })
+                }
+            }
+        }
         // The cells of the sorted rows are other cells now
         Diff::SortRows {
             sheet,

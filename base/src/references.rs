@@ -170,3 +170,78 @@ impl Model<'_> {
         ))
     }
 }
+
+impl Model<'_> {
+    /// The filter and the sort states of a sheet follow rows and columns that are inserted or
+    /// deleted: the range moves, grows or shrinks as a reference does, the conditions of the
+    /// columns move with their columns, and a filter whose range is gone is gone.
+    pub(crate) fn displace_sheet_filters(&mut self, change: ReferenceChange) -> Result<(), String> {
+        let sheet = match change {
+            ReferenceChange::InsertRows { sheet, .. }
+            | ReferenceChange::DeleteRows { sheet, .. }
+            | ReferenceChange::InsertColumns { sheet, .. }
+            | ReferenceChange::DeleteColumns { sheet, .. } => sheet,
+        };
+        let worksheet = self.workbook.worksheet(sheet)?;
+        if worksheet.auto_filter.is_none() && worksheet.sort_state.is_none() {
+            return Ok(());
+        }
+        let mut auto_filter = worksheet.auto_filter.clone();
+        let mut sort_state = worksheet.sort_state.clone();
+        let move_ref = |reference: &mut String| -> bool {
+            match self.displace_reference(reference, sheet, &change) {
+                Ok(r) if !r.contains("#REF!") => {
+                    *reference = r;
+                    true
+                }
+                _ => false,
+            }
+        };
+        let move_state = |state: &mut Option<crate::types::SortState>| {
+            if let Some(s) = state {
+                let ok = move_ref(&mut s.reference)
+                    && s.conditions.iter_mut().all(|c| move_ref(&mut c.reference));
+                if !ok {
+                    *state = None;
+                }
+            }
+        };
+        move_state(&mut sort_state);
+        if let Some(filter) = &mut auto_filter {
+            let old_first = crate::filter::FilterArea::of(filter)?.first_column;
+            let mut reference = filter.reference.clone();
+            if !move_ref(&mut reference) {
+                auto_filter = None;
+            } else {
+                filter.reference = reference;
+                let new_first = crate::filter::FilterArea::of(filter)?.first_column;
+                match change {
+                    ReferenceChange::InsertColumns { column, count, .. } => {
+                        for c in filter.columns.iter_mut() {
+                            let at = old_first + c.column_id as i32;
+                            let moved = if at >= column { at + count } else { at };
+                            c.column_id = (moved - new_first).max(0) as u32;
+                        }
+                    }
+                    ReferenceChange::DeleteColumns { column, count, .. } => {
+                        filter.columns.retain(|c| {
+                            let at = old_first + c.column_id as i32;
+                            !(at >= column && at < column + count)
+                        });
+                        for c in filter.columns.iter_mut() {
+                            let at = old_first + c.column_id as i32;
+                            let moved = if at >= column + count { at - count } else { at };
+                            c.column_id = (moved - new_first).max(0) as u32;
+                        }
+                    }
+                    _ => {}
+                }
+                move_state(&mut filter.sort_state);
+            }
+        }
+        let worksheet = self.workbook.worksheet_mut(sheet)?;
+        worksheet.auto_filter = auto_filter;
+        worksheet.sort_state = sort_state;
+        Ok(())
+    }
+}

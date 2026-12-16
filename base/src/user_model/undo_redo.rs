@@ -314,6 +314,14 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.restore_formulas(cells, names)?;
                 }
+                Diff::SetAutoFilter {
+                    sheet,
+                    old_value,
+                    new_value: _,
+                } => {
+                    needs_evaluation = true;
+                    self.model.workbook.worksheet_mut(*sheet)?.auto_filter = (**old_value).clone();
+                }
                 Diff::SortRows {
                     sheet,
                     row,
@@ -865,6 +873,14 @@ impl<'a> UserModel<'a> {
                 }
                 // Replaying the structural change rewrites the formulas again
                 Diff::RestoreFormulas { .. } => {}
+                Diff::SetAutoFilter {
+                    sheet,
+                    old_value: _,
+                    new_value,
+                } => {
+                    needs_evaluation = true;
+                    self.model.workbook.worksheet_mut(*sheet)?.auto_filter = (**new_value).clone();
+                }
                 Diff::SortRows {
                     sheet,
                     row,

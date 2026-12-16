@@ -158,3 +158,65 @@ fn perf_hide_rows() {
     let show = ms(start);
     println!("PERF hide 100,000 rows: {hide:.1} ms, {bytes} bytes; show {show:.1} ms");
 }
+
+#[test]
+#[ignore]
+fn perf_filter() {
+    use crate::types::FilterCriteria;
+    let mut model = sheet(true, 0);
+    model.set_auto_filter(0, &range()).unwrap();
+    model.flush_send_queue();
+    let start = Instant::now();
+    let list = model.filter_values(0, 2).unwrap();
+    let list_ms = ms(start);
+    assert_eq!(list.values.len(), 1000);
+    let one = list.values[3].text.clone();
+    let start = Instant::now();
+    model
+        .set_filter(
+            0,
+            2,
+            FilterCriteria::Values {
+                values: vec![one],
+                blank: false,
+                date_groups: vec![],
+            },
+        )
+        .unwrap();
+    let apply = ms(start);
+    let bytes = model.flush_send_queue().len();
+    let hidden = model.hidden_row_ranges(0, 1, 100_001).unwrap().len();
+    // Half of the distinct values: many stretches of hidden rows
+    let half: Vec<String> = list
+        .values
+        .iter()
+        .step_by(2)
+        .map(|v| v.text.clone())
+        .collect();
+    let start = Instant::now();
+    model
+        .set_filter(
+            0,
+            2,
+            FilterCriteria::Values {
+                values: half,
+                blank: false,
+                date_groups: vec![],
+            },
+        )
+        .unwrap();
+    let apply_half = ms(start);
+    let bytes_half = model.flush_send_queue().len();
+    let start = Instant::now();
+    model.clear_filter(0, None).unwrap();
+    let clear = ms(start);
+    let start = Instant::now();
+    model.undo().unwrap();
+    let undo = ms(start);
+    let start = Instant::now();
+    model.redo().unwrap();
+    let redo = ms(start);
+    println!(
+        "PERF filter 100k rows, 1,000 distinct: list {list_ms:.0} ms; apply (1 value) {apply:.0} ms, {bytes} bytes, {hidden} runs of hidden rows; apply (500 values) {apply_half:.0} ms, {bytes_half} bytes; clear {clear:.0} ms; undo {undo:.0} ms; redo {redo:.0} ms"
+    );
+}

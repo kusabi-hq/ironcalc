@@ -38,6 +38,20 @@ impl<'a> Model<'a> {
             Ok(ws) => ws,
             Err(_) => return false,
         };
+        // The filter of the sheet: a row it hides is filtered, not hidden
+        if let Some(filter) = &worksheet.auto_filter {
+            if filter.columns.iter().any(|c| c.criteria.is_some()) {
+                if let Ok(area) = crate::filter::FilterArea::of(filter) {
+                    if row > area.header_row
+                        && row <= area.last_row
+                        && column >= area.first_column
+                        && column <= area.last_column
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
         for table in self.workbook.tables.values() {
             if worksheet.name != table.sheet_name {
                 continue;
@@ -53,20 +67,31 @@ impl<'a> Model<'a> {
         false
     }
 
+    /// The rows between `row1` and `row2` that are hidden, found in one pass
+    fn hidden_rows_between(
+        &self,
+        sheet_index: u32,
+        row1: i32,
+        row2: i32,
+    ) -> Result<std::collections::HashSet<i32>, String> {
+        Ok(self
+            .workbook
+            .worksheet(sheet_index)?
+            .rows
+            .iter()
+            .filter(|r| r.hidden && r.r >= row1 && r.r <= row2)
+            .map(|r| r.r)
+            .collect())
+    }
+
     fn cell_hidden_status(
         &self,
         sheet_index: u32,
         row: i32,
         column: i32,
+        hidden_rows: &std::collections::HashSet<i32>,
     ) -> Result<CellTableStatus, String> {
-        let worksheet = self.workbook.worksheet(sheet_index)?;
-        let mut hidden = false;
-        for row_style in &worksheet.rows {
-            if row_style.r == row {
-                hidden = row_style.hidden;
-                break;
-            }
-        }
+        let hidden = hidden_rows.contains(&row);
         if !hidden {
             return Ok(CellTableStatus::Normal);
         }
@@ -140,9 +165,13 @@ impl<'a> Model<'a> {
                             let column1 = left.column;
                             let column2 = right.column;
 
+                            let hidden_rows =
+                                self.hidden_rows_between(left.sheet, row1, row2).map_err(
+                                    |message| CalcResult::new_error(Error::ERROR, cell, message),
+                                )?;
                             for row in row1..=row2 {
                                 let cell_status = self
-                                    .cell_hidden_status(left.sheet, row, column1)
+                                    .cell_hidden_status(left.sheet, row, column1, &hidden_rows)
                                     .map_err(|message| {
                                         CalcResult::new_error(Error::ERROR, cell, message)
                                     })?;
@@ -388,10 +417,20 @@ impl<'a> Model<'a> {
                             let column1 = left.column;
                             let column2 = right.column;
 
+                            let hidden_rows = match self.hidden_rows_between(left.sheet, row1, row2)
+                            {
+                                Ok(h) => h,
+                                Err(message) => {
+                                    return CalcResult::new_error(Error::ERROR, cell, message)
+                                }
+                            };
                             for row in row1..=row2 {
-                                let cell_status = match self
-                                    .cell_hidden_status(left.sheet, row, column1)
-                                {
+                                let cell_status = match self.cell_hidden_status(
+                                    left.sheet,
+                                    row,
+                                    column1,
+                                    &hidden_rows,
+                                ) {
                                     Ok(s) => s,
                                     Err(message) => {
                                         return CalcResult::new_error(Error::ERROR, cell, message);
@@ -471,10 +510,20 @@ impl<'a> Model<'a> {
                             let column1 = left.column;
                             let column2 = right.column;
 
+                            let hidden_rows = match self.hidden_rows_between(left.sheet, row1, row2)
+                            {
+                                Ok(h) => h,
+                                Err(message) => {
+                                    return CalcResult::new_error(Error::ERROR, cell, message)
+                                }
+                            };
                             for row in row1..=row2 {
-                                let cell_status = match self
-                                    .cell_hidden_status(left.sheet, row, column1)
-                                {
+                                let cell_status = match self.cell_hidden_status(
+                                    left.sheet,
+                                    row,
+                                    column1,
+                                    &hidden_rows,
+                                ) {
                                     Ok(s) => s,
                                     Err(message) => {
                                         return CalcResult::new_error(Error::ERROR, cell, message);
