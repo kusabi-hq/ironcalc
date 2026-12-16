@@ -31,7 +31,7 @@ use super::{
     shared_strings::{decode_xlsx_escapes, SharedStringTable},
     sheet_data::{read_sheet_data, SheetDataXml},
     tables::load_table,
-    util::{get_attribute, get_bool_false, get_color, get_number},
+    util::{get_attribute, get_bool, get_bool_false, get_color, get_number},
 };
 
 pub(crate) struct Sheet {
@@ -239,6 +239,12 @@ fn load_columns(ws: &XmlNode, default_width: f64) -> Result<Vec<Col>, XlsxError>
             let style = col
                 .attribute("style")
                 .map(|s| s.parse::<i32>().unwrap_or(0));
+            let outline_level = col
+                .attribute("outlineLevel")
+                .and_then(|l| l.parse::<u8>().ok())
+                .unwrap_or(0)
+                .min(7);
+            let collapsed = get_bool_false(col, "collapsed");
             cols.push(Col {
                 min,
                 max,
@@ -246,6 +252,8 @@ fn load_columns(ws: &XmlNode, default_width: f64) -> Result<Vec<Col>, XlsxError>
                 custom_width,
                 style,
                 hidden,
+                outline_level,
+                collapsed,
             })
         }
     }
@@ -1062,6 +1070,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         mut sheet_data,
         rows,
         shared_formulas,
+        cf_rule_text,
     } = read_sheet_data(
         BufReader::new(file),
         sheet_name,
@@ -1100,9 +1109,10 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
 
     let links = load_hyperlinks(ws, &settings.hyperlink_rels)?;
 
-    let conditional_formatting = load_conditional_formatting(ws, theme, dxfs)?;
+    let conditional_formatting = load_conditional_formatting(ws, theme, dxfs, &cf_rule_text)?;
 
     let kept_xml = load_kept_xml(ws);
+    let (outline_summary_below, outline_summary_right) = load_outline_summary(ws);
 
     Ok(Worksheet {
         dimension,
@@ -1119,10 +1129,43 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         frozen_rows: sheet_view.frozen_rows,
         frozen_columns: sheet_view.frozen_columns,
         show_grid_lines: sheet_view.show_grid_lines,
+        outline_summary_below,
+        outline_summary_right,
         conditional_formatting,
         links,
         kept_xml,
     })
+}
+
+/// `<sheetPr><outlinePr summaryBelow summaryRight/></sheetPr>`: both default to true
+fn load_outline_summary(ws: &XmlNode) -> (bool, bool) {
+    let outline_pr = ws
+        .children()
+        .find(|n| n.has_tag_name("sheetPr"))
+        .and_then(|n| n.children().find(|c| c.has_tag_name("outlinePr")));
+    match outline_pr {
+        Some(node) => (
+            get_bool(node, "summaryBelow"),
+            get_bool(node, "summaryRight"),
+        ),
+        None => (true, true),
+    }
+}
+
+/// Removes ` name="value"` from the first tag of `xml`
+fn strip_attribute(xml: &str, name: &str) -> String {
+    let end = xml.find('>').unwrap_or(xml.len());
+    let pattern = format!(" {name}=\"");
+    match xml[..end].find(&pattern) {
+        Some(start) => {
+            let value = start + pattern.len();
+            match xml[value..end].find('"') {
+                Some(close) => format!("{}{}", &xml[..start], &xml[value + close + 1..]),
+                None => xml.to_string(),
+            }
+        }
+        None => xml.to_string(),
+    }
 }
 
 /// The elements of the worksheet IronCalc does not use, to write them back
@@ -1136,11 +1179,20 @@ fn load_kept_xml(ws: &XmlNode) -> WorksheetKeptXml {
     let sheet_pr = ws
         .children()
         .find(|n| n.has_tag_name("sheetPr"))
-        .map(|n| n.to_xml(&["tabColor"]))
+        .map(|n| n.to_xml(&["tabColor", "outlinePr"]))
         .filter(|xml| xml != "<sheetPr/>");
+    let cf_priority_top = ws
+        .descendants()
+        .filter(|n| n.has_tag_name("cfRule"))
+        .filter_map(|n| n.attribute("priority")?.parse::<u32>().ok())
+        .max();
     WorksheetKeptXml {
+        cf_priority_top,
         sheet_pr,
-        sheet_format_pr: element("sheetFormatPr"),
+        // The outline levels are the rows' and columns': they are written from them
+        sheet_format_pr: element("sheetFormatPr").map(|xml| {
+            strip_attribute(&strip_attribute(&xml, "outlineLevelRow"), "outlineLevelCol")
+        }),
         sheet_protection: element("sheetProtection"),
         phonetic_pr: element("phoneticPr"),
         data_validations: element("dataValidations"),

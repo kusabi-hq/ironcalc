@@ -1,5 +1,6 @@
 mod conditional_formatting;
 mod metadata;
+mod raw_xml;
 pub(crate) mod shared_strings;
 mod sheet_data;
 mod styles;

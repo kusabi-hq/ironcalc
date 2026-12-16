@@ -546,9 +546,8 @@ fn kept_xml_is_written_in_schema_order() {
     let worksheet = &mut model.workbook.worksheets[0];
     worksheet.color = Color::Theme(5, -0.25);
     let kept = &mut worksheet.kept_xml;
-    kept.sheet_pr = Some(r#"<sheetPr><outlinePr summaryBelow="0"/></sheetPr>"#.to_string());
-    kept.sheet_format_pr =
-        Some(r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="1"/>"#.to_string());
+    // The outline properties and levels are modelled: they are written from the worksheet
+    kept.sheet_format_pr = Some(r#"<sheetFormatPr defaultRowHeight="15"/>"#.to_string());
     kept.sheet_protection = Some(r#"<sheetProtection sheet="1"/>"#.to_string());
     kept.data_validations = Some(
         r#"<dataValidations count="1"><dataValidation type="list" sqref="A1"><formula1>"a,b"</formula1></dataValidation></dataValidations>"#
@@ -561,6 +560,17 @@ fn kept_xml_is_written_in_schema_order() {
     kept.page_setup = Some(r#"<pageSetup orientation="landscape"/>"#.to_string());
     kept.header_footer =
         Some("<headerFooter><oddHeader>&amp;CTitle</oddHeader></headerFooter>".to_string());
+    worksheet.outline_summary_below = false;
+    worksheet.rows.push(ironcalc_base::types::Row {
+        r: 1,
+        height: 15.0,
+        custom_format: false,
+        custom_height: false,
+        s: 0,
+        hidden: false,
+        outline_level: 1,
+        collapsed: false,
+    });
     model.workbook.kept_xml.workbook_protection =
         Some(r#"<workbookProtection lockStructure="1"/>"#.to_string());
 
@@ -572,7 +582,7 @@ fn kept_xml_is_written_in_schema_order() {
     fs::remove_file(temp_file_name).unwrap();
 
     assert!(sheet.contains(
-        r#"<sheetPr><tabColor theme="5" tint="-0.25"/><outlinePr summaryBelow="0"/></sheetPr>"#
+        r#"<sheetPr><tabColor theme="5" tint="-0.25"/><outlinePr summaryBelow="0" summaryRight="1"/></sheetPr>"#
     ));
     let order = [
         "<sheetPr>",
@@ -587,6 +597,7 @@ fn kept_xml_is_written_in_schema_order() {
     ];
     let positions: Vec<usize> = order.iter().map(|tag| sheet.find(tag).unwrap()).collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "{sheet}");
+    assert!(sheet.contains(r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="1"/>"#));
     assert!(workbook.find("<workbookProtection").unwrap() < workbook.find("<bookViews").unwrap());
 
     assert_eq!(

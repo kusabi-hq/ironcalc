@@ -9,6 +9,8 @@ fn test_column_width() {
     let mut model = new_empty_model();
     let cols = vec![Col {
         custom_width: false,
+        outline_level: 0,
+        collapsed: false,
         max: 16384,
         min: 1,
         style: Some(6),
@@ -35,6 +37,8 @@ fn test_column_width_lower_edge() {
     let mut model = new_empty_model();
     let cols = vec![Col {
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         max: 16,
         min: 5,
         style: Some(1),
@@ -63,6 +67,8 @@ fn test_column_width_higher_edge() {
     let mut model = new_empty_model();
     let cols = vec![Col {
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         max: 16,
         min: 5,
         style: Some(1),

@@ -307,12 +307,50 @@ impl<'a> UserModel<'a> {
                             let style = col.style;
                             let hidden = col.hidden;
                             worksheet.set_column_width_and_style(c, width, hidden, style)?;
+                            worksheet.set_outline_states(
+                                false,
+                                c,
+                                &[crate::types::OutlineState {
+                                    level: col.outline_level,
+                                    collapsed: col.collapsed,
+                                    hidden,
+                                }],
+                            );
                         }
                     }
                 }
                 Diff::RestoreFormulas { cells, names } => {
                     needs_evaluation = true;
                     self.model.restore_formulas(cells, names)?;
+                }
+                Diff::RestoreConditionalFormatting { sheet, rules } => {
+                    needs_evaluation = true;
+                    self.model
+                        .workbook
+                        .worksheet_mut(*sheet)?
+                        .conditional_formatting = rules.clone();
+                }
+                Diff::SetOutline {
+                    sheet,
+                    is_row,
+                    runs,
+                } => {
+                    needs_evaluation = true;
+                    let worksheet = self.model.workbook.worksheet_mut(*sheet)?;
+                    for run in runs {
+                        let n = (run.last - run.first + 1) as usize;
+                        worksheet.set_outline_states(*is_row, run.first, &vec![run.old; n]);
+                    }
+                }
+                Diff::SetOutlineSummary {
+                    sheet,
+                    old_below,
+                    old_right,
+                    ..
+                } => {
+                    let worksheet = self.model.workbook.worksheet_mut(*sheet)?;
+                    worksheet.outline_summary_below = *old_below;
+                    worksheet.outline_summary_right = *old_right;
                 }
                 Diff::SetFrozenRowsCount {
                     sheet,
@@ -602,6 +640,7 @@ impl<'a> UserModel<'a> {
                             range: old_range.clone(),
                             cf_rule: *old_rule.clone(),
                             priority: *old_priority,
+                            kept: None,
                         },
                     )?;
                     needs_evaluation = true;
@@ -617,10 +656,13 @@ impl<'a> UserModel<'a> {
                     let ws = self.model.workbook.worksheet_mut(*sheet)?;
                     let i = *index as usize;
                     if i < ws.conditional_formatting.len() {
+                        // The text of the file is kept: it is written again if the rule is the same
+                        let kept = ws.conditional_formatting[i].kept.take();
                         ws.conditional_formatting[i] = ConditionalFormatting {
                             range: old_range.clone(),
                             cf_rule: *old_rule.clone(),
                             priority: *old_priority,
+                            kept,
                         };
                     }
                     needs_evaluation = true;
@@ -834,7 +876,29 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                 }
                 // Replaying the structural change rewrites the formulas again
-                Diff::RestoreFormulas { .. } => {}
+                Diff::RestoreFormulas { .. } | Diff::RestoreConditionalFormatting { .. } => {}
+                Diff::SetOutline {
+                    sheet,
+                    is_row,
+                    runs,
+                } => {
+                    needs_evaluation = true;
+                    let worksheet = self.model.workbook.worksheet_mut(*sheet)?;
+                    for run in runs {
+                        let n = (run.last - run.first + 1) as usize;
+                        worksheet.set_outline_states(*is_row, run.first, &vec![run.new; n]);
+                    }
+                }
+                Diff::SetOutlineSummary {
+                    sheet,
+                    new_below,
+                    new_right,
+                    ..
+                } => {
+                    let worksheet = self.model.workbook.worksheet_mut(*sheet)?;
+                    worksheet.outline_summary_below = *new_below;
+                    worksheet.outline_summary_right = *new_right;
+                }
                 Diff::SetFrozenRowsCount {
                     sheet,
                     new_value,
@@ -1053,6 +1117,7 @@ impl<'a> UserModel<'a> {
                             range: range.clone(),
                             cf_rule: *rule.clone(),
                             priority: *priority,
+                            kept: None,
                         },
                     )?;
                     needs_evaluation = true;

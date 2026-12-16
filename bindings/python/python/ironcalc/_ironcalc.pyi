@@ -54,6 +54,7 @@ class AlignmentDict(TypedDict, total=False):
     horizontal: str  # "left", "center", "right", "justify", ...
     vertical: str  # "top", "center", "bottom", ...
     wrap_text: bool
+    indent: int  # 0 to 15
 
 class StyleDict(TypedDict, total=False):
     alignment: AlignmentDict | None

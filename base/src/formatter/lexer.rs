@@ -338,6 +338,8 @@ impl Lexer {
                 ',' => Token::Comma,
                 '.' => Token::Period,
                 '0' => Token::Zero,
+                // The denominator of a fraction, like 8 in `# ?/8`; the parser says where they belong
+                '1'..='9' => Token::Literal(x),
                 '@' => Token::Raw,
                 '%' => Token::Percent,
                 '[' => {

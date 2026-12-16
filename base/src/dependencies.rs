@@ -602,12 +602,25 @@ impl<'a> Model<'a> {
             self.evaluation.dependencies = Some(self.build_dependencies());
             return false;
         };
+        let changed_areas: Vec<Area> = changed
+            .iter()
+            .map(|a| Area {
+                sheet: a.sheet,
+                row: a.row,
+                column: a.column,
+                width: a.width,
+                height: a.height,
+            })
+            .collect();
         let changed: Vec<Rect> = changed
             .iter()
             .filter(|area| area.width > 0 && area.height > 0)
             .map(Rect::of_area)
             .collect();
         let mut seeds = changed.clone();
+        // Everything that changed, for the conditional formats
+        let mut touched: Vec<Area> = changed_areas;
+        let mut touched_all = false;
         let mut incremental = true;
         for rect in &changed {
             incremental &= self.refresh_dependencies(&mut dependencies, rect, &mut seeds);
@@ -629,15 +642,27 @@ impl<'a> Model<'a> {
                 .filter(|key| dependencies.dynamic_anchors.contains_key(key))
                 .copied()
                 .collect();
+            touched.extend(dirty.iter().map(|&(sheet, row, column)| Area {
+                sheet,
+                row,
+                column,
+                width: 1,
+                height: 1,
+            }));
             if !self.run_incremental_pass(dirty) {
                 incremental = false;
                 break;
             }
             seeds = self.refresh_dynamic_anchors(&mut dependencies, &anchors);
+            // What a dynamic array spilled is not in the dirty set
+            if !anchors.is_empty() {
+                touched.clear();
+                touched_all = true;
+            }
         }
         if incremental {
             self.evaluation.dependencies = Some(dependencies);
-            self.evaluate_conditional_formatting();
+            self.refresh_conditional_formatting(if touched_all { None } else { Some(&touched) });
             return true;
         }
         self.evaluate_all();

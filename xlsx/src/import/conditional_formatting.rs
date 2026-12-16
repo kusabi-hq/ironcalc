@@ -1,11 +1,12 @@
 // https://c-rex.net/samples/ooxml/e1/Part4/OOXML_P4_DOCX_cfRule_topic_ID0EFKO4.html
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::raw_xml::CfRuleText;
 use super::xml::XmlNode;
 use ironcalc_base::cf_types::{
     icon_set_icons, CfRule, Cfvo, ColorScaleThreshold, ConditionalFormatting, Icon, IconThreshold,
-    PeriodType, TextOperator, ValueOperator,
+    KeptCf, PeriodType, TextOperator, ValueOperator,
 };
 
 use crate::error::XlsxError;
@@ -52,6 +53,49 @@ fn parse_cfvo_x14(node: &XmlNode) -> Option<Cfvo> {
         "percentile" => Some(Cfvo::Percentile(val.parse::<f64>().unwrap_or(0.0))),
         "formula" => Some(Cfvo::Formula(val.to_string())),
         _ => None,
+    }
+}
+
+/// The text of the x14 rules, by the node they were read as
+pub(super) struct X14Text<'a> {
+    nodes: Vec<&'a XmlNode>,
+    text: &'a [String],
+}
+
+impl<'a> X14Text<'a> {
+    fn new(ws: &'a XmlNode, text: &'a [String]) -> X14Text<'a> {
+        let mut nodes = Vec::new();
+        for ext_lst in ws.children().filter(|n| n.has_tag_name("extLst")) {
+            for ext in ext_lst.children().filter(|n| n.has_tag_name("ext")) {
+                for cfs in ext
+                    .children()
+                    .filter(|n| n.has_tag_name("conditionalFormattings"))
+                {
+                    for cf in cfs
+                        .children()
+                        .filter(|n| n.has_tag_name("conditionalFormatting"))
+                    {
+                        nodes.extend(cf.children().filter(|n| n.has_tag_name("cfRule")));
+                    }
+                }
+            }
+        }
+        X14Text { nodes, text }
+    }
+
+    /// The text of an x14 `cfRule`, if the file has it at the depth where they are
+    fn of(&self, rule: &XmlNode) -> Option<&str> {
+        if self.nodes.len() != self.text.len() {
+            return None;
+        }
+        let i = self.nodes.iter().position(|n| std::ptr::eq(*n, rule))?;
+        self.text.get(i).map(|s| s.as_str())
+    }
+
+    /// The text of the x14 rule with this `id`
+    fn by_id(&self, id: &str) -> Option<&str> {
+        let node = self.nodes.iter().find(|n| n.attribute("id") == Some(id))?;
+        self.of(node)
     }
 }
 
@@ -195,6 +239,8 @@ fn parse_x14_standalone_rules(
     ws: &XmlNode,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
+    text: &X14Text,
+    used_ids: &HashSet<String>,
 ) -> Result<Vec<ConditionalFormatting>, XlsxError> {
     let mut result = Vec::new();
     for ext_lst in ws.children().filter(|n| n.has_tag_name("extLst")) {
@@ -223,19 +269,45 @@ fn parse_x14_standalone_rules(
                             .parse::<u32>()
                             .unwrap_or(0);
 
-                        let cf_rule = match rule.attribute("type") {
-                            Some("iconSet") => match parse_x14_icon_set_rule(rule) {
-                                Some(r) => r,
-                                None => continue,
-                            },
-                            Some("expression") => parse_x14_expression_rule(rule, theme, dxfs)?,
-                            _ => continue,
+                        let raw = text.of(rule);
+                        let parsed = match rule.attribute("type") {
+                            Some("iconSet") => parse_x14_icon_set_rule(rule),
+                            Some("expression") => {
+                                Some(parse_x14_expression_rule(rule, theme, dxfs)?)
+                            }
+                            // The data bars of the main part, whose extension this is
+                            Some("dataBar")
+                                if rule.attribute("id").is_some_and(|id| used_ids.contains(id)) =>
+                            {
+                                continue
+                            }
+                            _ => None,
+                        };
+                        let (cf_rule, kept) = match (parsed, raw) {
+                            (Some(rule), raw) => {
+                                let kept = raw.map(|raw| KeptCf {
+                                    rule: rule.clone(),
+                                    xml: None,
+                                    x14: Some(raw.to_string()),
+                                });
+                                (rule, kept)
+                            }
+                            // A rule the fork does not model: kept as it is
+                            (None, Some(raw)) => (
+                                CfRule::Unsupported {
+                                    xml: raw.to_string(),
+                                    x14: true,
+                                },
+                                None,
+                            ),
+                            (None, None) => continue,
                         };
 
                         result.push(ConditionalFormatting {
                             range: range.clone(),
                             cf_rule,
                             priority,
+                            kept,
                         });
                     }
                 }
@@ -420,8 +492,12 @@ pub(super) fn load_conditional_formatting(
     ws: &XmlNode,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
+    text: &CfRuleText,
 ) -> Result<Vec<ConditionalFormatting>, XlsxError> {
     let x14_data_bars = parse_x14_data_bars(ws, theme);
+    let x14_text = X14Text::new(ws, &text.x14);
+    let mut used_ids: HashSet<String> = HashSet::new();
+    let mut main_index = 0;
     let mut result = Vec::new();
 
     for cf in ws
@@ -442,287 +518,341 @@ pub(super) fn load_conditional_formatting(
                 .unwrap_or(0);
             let stop_if_true = cf_rule.attribute("stopIfTrue") == Some("1");
 
-            let cf_type = match cf_rule.attribute("type") {
-                Some(t) => t,
-                None => continue,
+            // The text of this rule, if it was read at the depth where it is expected
+            let raw_main = if text.main.len()
+                == ws
+                    .children()
+                    .filter(|n| n.has_tag_name("conditionalFormatting"))
+                    .map(|n| n.children().filter(|c| c.has_tag_name("cfRule")).count())
+                    .sum::<usize>()
+            {
+                text.main.get(main_index).cloned()
+            } else {
+                None
+            };
+            main_index += 1;
+            let cf_type = cf_rule.attribute("type").unwrap_or("");
+
+            let parsed: Option<CfRule> = 'parse: {
+                Some(match cf_type {
+                    "colorScale" => {
+                        let cs_nodes: Vec<&XmlNode> = cf_rule
+                            .children()
+                            .filter(|n| n.has_tag_name("colorScale"))
+                            .collect();
+                        if cs_nodes.is_empty() {
+                            break 'parse None;
+                        }
+                        let mut cfvo_list: Vec<Cfvo> = Vec::new();
+                        let mut color_list: Vec<Color> = Vec::new();
+                        for child in cs_nodes[0].children() {
+                            match child.tag_name() {
+                                "cfvo" => cfvo_list.push(parse_cfvo(child)?),
+                                "color" => {
+                                    let c = get_color(child, theme)?;
+                                    if c.is_some() {
+                                        color_list.push(c);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        let thresholds = cfvo_list
+                            .into_iter()
+                            .zip(color_list)
+                            .map(|(cfvo, color)| ColorScaleThreshold { cfvo, color })
+                            .collect();
+                        CfRule::ColorScale { thresholds }
+                    }
+                    "cellIs" => {
+                        let operator = parse_operator(cf_rule.attribute("operator").unwrap_or(""))?;
+                        let formulas: Vec<String> = cf_rule
+                            .children()
+                            .filter(|n| n.has_tag_name("formula"))
+                            .filter_map(|n| n.text().map(|s| s.to_string()))
+                            .collect();
+                        let formula = formulas.first().cloned().unwrap_or_default();
+                        let formula2 = formulas.get(1).cloned();
+                        CfRule::CellIs {
+                            operator,
+                            formula,
+                            formula2,
+                            dxf_id,
+                            stop_if_true,
+                        }
+                    }
+                    "duplicateValues" => CfRule::DuplicateValues {
+                        dxf_id,
+                        stop_if_true,
+                    },
+                    "expression" => {
+                        let formula = cf_rule
+                            .children()
+                            .find(|n| n.has_tag_name("formula"))
+                            .and_then(|n| n.text())
+                            .unwrap_or("")
+                            .to_string();
+                        CfRule::Formula {
+                            formula: format!("={}", formula),
+                            dxf_id,
+                            stop_if_true,
+                        }
+                    }
+                    "aboveAverage" => {
+                        if cf_rule.attribute("aboveAverage") == Some("0") {
+                            CfRule::BelowAverage {
+                                dxf_id,
+                                stop_if_true,
+                            }
+                        } else {
+                            CfRule::AboveAverage {
+                                dxf_id,
+                                stop_if_true,
+                            }
+                        }
+                    }
+                    "top10" => {
+                        let rank = cf_rule
+                            .attribute("rank")
+                            .unwrap_or("10")
+                            .parse::<u32>()
+                            .unwrap_or(10);
+                        let percent = cf_rule.attribute("percent") == Some("1");
+                        if cf_rule.attribute("bottom") == Some("1") {
+                            CfRule::Bottom10 {
+                                rank,
+                                percent,
+                                dxf_id,
+                                stop_if_true,
+                            }
+                        } else {
+                            CfRule::Top10 {
+                                rank,
+                                percent,
+                                dxf_id,
+                                stop_if_true,
+                            }
+                        }
+                    }
+                    "dataBar" => {
+                        let db_nodes: Vec<&XmlNode> = cf_rule
+                            .children()
+                            .filter(|n| n.has_tag_name("dataBar"))
+                            .collect();
+                        if db_nodes.is_empty() {
+                            break 'parse None;
+                        }
+                        let db = db_nodes[0];
+                        let show_value = db.attribute("showValue") != Some("0");
+                        let mut simple_cfvos: Vec<Cfvo> = Vec::new();
+                        let mut positive_color = Color::None;
+                        for child in db.children() {
+                            match child.tag_name() {
+                                "cfvo" => simple_cfvos.push(parse_cfvo(child)?),
+                                "color" => {
+                                    let c = get_color(child, theme)?;
+                                    if c.is_some() {
+                                        positive_color = c;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        // Prefer extended x14 info (negative color, gradient, auto axes).
+                        // Fall back to simple cfvo and sensible defaults when absent.
+                        let x14_id = cf_rule
+                            .children()
+                            .find(|n| n.has_tag_name("extLst"))
+                            .and_then(|el| el.children().find(|n| n.has_tag_name("ext")))
+                            .and_then(|ex| ex.children().find(|n| n.has_tag_name("id")))
+                            .and_then(|id| id.text())
+                            .map(|s| s.to_string());
+                        let (min, max, negative_color, is_gradient) =
+                            match x14_id.as_deref().and_then(|id| x14_data_bars.get(id)) {
+                                Some(ext) => (
+                                    ext.min.clone(),
+                                    ext.max.clone(),
+                                    ext.negative_color.clone(),
+                                    ext.is_gradient,
+                                ),
+                                None => (
+                                    simple_cfvos.first().cloned(),
+                                    simple_cfvos.get(1).cloned(),
+                                    Color::Rgb("#FF0000".to_string()),
+                                    true,
+                                ),
+                            };
+                        CfRule::DataBar {
+                            min,
+                            max,
+                            positive_color,
+                            negative_color,
+                            is_gradient,
+                            show_value,
+                        }
+                    }
+                    "iconSet" => {
+                        let is_nodes: Vec<&XmlNode> = cf_rule
+                            .children()
+                            .filter(|n| n.has_tag_name("iconSet"))
+                            .collect();
+                        if is_nodes.is_empty() {
+                            break 'parse None;
+                        }
+                        let is_node = is_nodes[0];
+                        // Missing iconSet attribute defaults to 3TrafficLights1 per OOXML spec.
+                        let icon_set_attr =
+                            is_node.attribute("iconSet").unwrap_or("3TrafficLights1");
+                        let show_value = is_node.attribute("showValue") != Some("0");
+
+                        // Collect cfvo nodes.
+                        // is_strict=true → >= (gte="1", default); is_strict=false → > (gte="0")
+                        let cfvo_nodes: Vec<&XmlNode> = is_node
+                            .children()
+                            .filter(|n| n.has_tag_name("cfvo"))
+                            .collect();
+                        let cfvo_vec: Vec<Cfvo> = cfvo_nodes
+                            .iter()
+                            .map(|n| parse_cfvo(n))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let is_strict_vec: Vec<bool> = cfvo_nodes
+                            .iter()
+                            .map(|n| n.attribute("gte") != Some("0"))
+                            .collect();
+
+                        if rating_count(icon_set_attr).is_some() {
+                            let (icon, color) = rating_icon_color(icon_set_attr);
+                            let thresholds = cfvo_vec.into_iter().zip(is_strict_vec).collect();
+                            CfRule::IconRating {
+                                icon,
+                                color,
+                                thresholds,
+                                show_value,
+                            }
+                        } else {
+                            let icon_colors = match icon_set_icons(icon_set_attr) {
+                                Some(v) => v,
+                                None => break 'parse None,
+                            };
+                            let thresholds = icon_colors
+                                .into_iter()
+                                .zip(cfvo_vec.into_iter().zip(is_strict_vec))
+                                .map(|((icon, color), (cfvo, is_strict))| IconThreshold {
+                                    icon,
+                                    cfvo,
+                                    color,
+                                    is_strict,
+                                })
+                                .collect();
+                            CfRule::IconSet {
+                                thresholds,
+                                show_value,
+                            }
+                        }
+                    }
+                    "containsBlanks" => CfRule::Blanks {
+                        dxf_id,
+                        stop_if_true,
+                    },
+                    "notContainsBlanks" => CfRule::NotBlanks {
+                        dxf_id,
+                        stop_if_true,
+                    },
+                    "containsErrors" => CfRule::Errors {
+                        dxf_id,
+                        stop_if_true,
+                    },
+                    "notContainsErrors" => CfRule::NoErrors {
+                        dxf_id,
+                        stop_if_true,
+                    },
+                    "containsText" | "notContainsText" | "beginsWith" | "endsWith" => {
+                        let raw_type = cf_rule.attribute("type").unwrap_or("");
+                        let operator = match parse_text_operator(raw_type) {
+                            Some(op) => op,
+                            None => break 'parse None,
+                        };
+                        let value = cf_rule.attribute("text").unwrap_or("").to_string();
+                        CfRule::Text {
+                            operator,
+                            value,
+                            dxf_id,
+                            stop_if_true,
+                        }
+                    }
+                    "uniqueValues" => CfRule::UniqueValues {
+                        dxf_id,
+                        stop_if_true,
+                    },
+                    "timePeriod" => {
+                        let period = match parse_period_type(
+                            cf_rule.attribute("timePeriod").unwrap_or(""),
+                        ) {
+                            Some(p) => p,
+                            None => break 'parse None,
+                        };
+                        CfRule::TimePeriod {
+                            time_period: period,
+                            date1: None,
+                            date2: None,
+                            dxf_id,
+                            stop_if_true,
+                        }
+                    }
+                    // A rule of another kind is kept as it is
+                    _ => break 'parse None,
+                })
             };
 
-            let rule = match cf_type {
-                "colorScale" => {
-                    let cs_nodes: Vec<&XmlNode> = cf_rule
-                        .children()
-                        .filter(|n| n.has_tag_name("colorScale"))
-                        .collect();
-                    if cs_nodes.is_empty() {
-                        continue;
-                    }
-                    let mut cfvo_list: Vec<Cfvo> = Vec::new();
-                    let mut color_list: Vec<Color> = Vec::new();
-                    for child in cs_nodes[0].children() {
-                        match child.tag_name() {
-                            "cfvo" => cfvo_list.push(parse_cfvo(child)?),
-                            "color" => {
-                                let c = get_color(child, theme)?;
-                                if c.is_some() {
-                                    color_list.push(c);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    let thresholds = cfvo_list
-                        .into_iter()
-                        .zip(color_list)
-                        .map(|(cfvo, color)| ColorScaleThreshold { cfvo, color })
-                        .collect();
-                    CfRule::ColorScale { thresholds }
-                }
-                "cellIs" => {
-                    let operator = parse_operator(cf_rule.attribute("operator").unwrap_or(""))?;
-                    let formulas: Vec<String> = cf_rule
-                        .children()
-                        .filter(|n| n.has_tag_name("formula"))
-                        .filter_map(|n| n.text().map(|s| s.to_string()))
-                        .collect();
-                    let formula = formulas.first().cloned().unwrap_or_default();
-                    let formula2 = formulas.get(1).cloned();
-                    CfRule::CellIs {
-                        operator,
-                        formula,
-                        formula2,
-                        dxf_id,
-                        stop_if_true,
-                    }
-                }
-                "duplicateValues" => CfRule::DuplicateValues {
-                    dxf_id,
-                    stop_if_true,
-                },
-                "expression" => {
-                    let formula = cf_rule
-                        .children()
-                        .find(|n| n.has_tag_name("formula"))
-                        .and_then(|n| n.text())
-                        .unwrap_or("")
-                        .to_string();
-                    CfRule::Formula {
-                        formula: format!("={}", formula),
-                        dxf_id,
-                        stop_if_true,
-                    }
-                }
-                "aboveAverage" => {
-                    if cf_rule.attribute("aboveAverage") == Some("0") {
-                        CfRule::BelowAverage {
-                            dxf_id,
-                            stop_if_true,
-                        }
-                    } else {
-                        CfRule::AboveAverage {
-                            dxf_id,
-                            stop_if_true,
-                        }
-                    }
-                }
-                "top10" => {
-                    let rank = cf_rule
-                        .attribute("rank")
-                        .unwrap_or("10")
-                        .parse::<u32>()
-                        .unwrap_or(10);
-                    let percent = cf_rule.attribute("percent") == Some("1");
-                    if cf_rule.attribute("bottom") == Some("1") {
-                        CfRule::Bottom10 {
-                            rank,
-                            percent,
-                            dxf_id,
-                            stop_if_true,
-                        }
-                    } else {
-                        CfRule::Top10 {
-                            rank,
-                            percent,
-                            dxf_id,
-                            stop_if_true,
-                        }
-                    }
-                }
-                "dataBar" => {
-                    let db_nodes: Vec<&XmlNode> = cf_rule
-                        .children()
-                        .filter(|n| n.has_tag_name("dataBar"))
-                        .collect();
-                    if db_nodes.is_empty() {
-                        continue;
-                    }
-                    let db = db_nodes[0];
-                    let show_value = db.attribute("showValue") != Some("0");
-                    let mut simple_cfvos: Vec<Cfvo> = Vec::new();
-                    let mut positive_color = Color::None;
-                    for child in db.children() {
-                        match child.tag_name() {
-                            "cfvo" => simple_cfvos.push(parse_cfvo(child)?),
-                            "color" => {
-                                let c = get_color(child, theme)?;
-                                if c.is_some() {
-                                    positive_color = c;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    // Prefer extended x14 info (negative color, gradient, auto axes).
-                    // Fall back to simple cfvo and sensible defaults when absent.
-                    let x14_id = cf_rule
-                        .children()
-                        .find(|n| n.has_tag_name("extLst"))
-                        .and_then(|el| el.children().find(|n| n.has_tag_name("ext")))
-                        .and_then(|ex| ex.children().find(|n| n.has_tag_name("id")))
-                        .and_then(|id| id.text())
-                        .map(|s| s.to_string());
-                    let (min, max, negative_color, is_gradient) =
-                        match x14_id.as_deref().and_then(|id| x14_data_bars.get(id)) {
-                            Some(ext) => (
-                                ext.min.clone(),
-                                ext.max.clone(),
-                                ext.negative_color.clone(),
-                                ext.is_gradient,
-                            ),
-                            None => (
-                                simple_cfvos.first().cloned(),
-                                simple_cfvos.get(1).cloned(),
-                                Color::Rgb("#FF0000".to_string()),
-                                true,
-                            ),
-                        };
-                    CfRule::DataBar {
-                        min,
-                        max,
-                        positive_color,
-                        negative_color,
-                        is_gradient,
-                        show_value,
-                    }
-                }
-                "iconSet" => {
-                    let is_nodes: Vec<&XmlNode> = cf_rule
-                        .children()
-                        .filter(|n| n.has_tag_name("iconSet"))
-                        .collect();
-                    if is_nodes.is_empty() {
-                        continue;
-                    }
-                    let is_node = is_nodes[0];
-                    // Missing iconSet attribute defaults to 3TrafficLights1 per OOXML spec.
-                    let icon_set_attr = is_node.attribute("iconSet").unwrap_or("3TrafficLights1");
-                    let show_value = is_node.attribute("showValue") != Some("0");
-
-                    // Collect cfvo nodes.
-                    // is_strict=true → >= (gte="1", default); is_strict=false → > (gte="0")
-                    let cfvo_nodes: Vec<&XmlNode> = is_node
-                        .children()
-                        .filter(|n| n.has_tag_name("cfvo"))
-                        .collect();
-                    let cfvo_vec: Vec<Cfvo> = cfvo_nodes
-                        .iter()
-                        .map(|n| parse_cfvo(n))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let is_strict_vec: Vec<bool> = cfvo_nodes
-                        .iter()
-                        .map(|n| n.attribute("gte") != Some("0"))
-                        .collect();
-
-                    if rating_count(icon_set_attr).is_some() {
-                        let (icon, color) = rating_icon_color(icon_set_attr);
-                        let thresholds = cfvo_vec.into_iter().zip(is_strict_vec).collect();
-                        CfRule::IconRating {
-                            icon,
-                            color,
-                            thresholds,
-                            show_value,
-                        }
-                    } else {
-                        let icon_colors = match icon_set_icons(icon_set_attr) {
-                            Some(v) => v,
-                            None => continue,
-                        };
-                        let thresholds = icon_colors
-                            .into_iter()
-                            .zip(cfvo_vec.into_iter().zip(is_strict_vec))
-                            .map(|((icon, color), (cfvo, is_strict))| IconThreshold {
-                                icon,
-                                cfvo,
-                                color,
-                                is_strict,
-                            })
-                            .collect();
-                        CfRule::IconSet {
-                            thresholds,
-                            show_value,
-                        }
-                    }
-                }
-                "containsBlanks" => CfRule::Blanks {
-                    dxf_id,
-                    stop_if_true,
-                },
-                "notContainsBlanks" => CfRule::NotBlanks {
-                    dxf_id,
-                    stop_if_true,
-                },
-                "containsErrors" => CfRule::Errors {
-                    dxf_id,
-                    stop_if_true,
-                },
-                "notContainsErrors" => CfRule::NoErrors {
-                    dxf_id,
-                    stop_if_true,
-                },
-                "containsText" | "notContainsText" | "beginsWith" | "endsWith" => {
-                    let raw_type = cf_rule.attribute("type").unwrap_or("");
-                    let operator = match parse_text_operator(raw_type) {
-                        Some(op) => op,
-                        None => continue,
+            let x14_id = cf_rule
+                .children()
+                .find(|n| n.has_tag_name("extLst"))
+                .and_then(|el| el.children().find(|n| n.has_tag_name("ext")))
+                .and_then(|ex| ex.children().find(|n| n.has_tag_name("id")))
+                .and_then(|id| id.text())
+                .map(|s| s.to_string());
+            let (rule, kept) = match (parsed, raw_main) {
+                (Some(rule), raw) => {
+                    // A data bar keeps the text of its extension, and its own
+                    let x14 = match (&rule, &x14_id) {
+                        (CfRule::DataBar { .. }, Some(id)) => x14_text.by_id(id),
+                        _ => None,
                     };
-                    let value = cf_rule.attribute("text").unwrap_or("").to_string();
-                    CfRule::Text {
-                        operator,
-                        value,
-                        dxf_id,
-                        stop_if_true,
-                    }
+                    let kept = match (raw, x14) {
+                        (Some(raw), Some(x14)) => {
+                            used_ids.extend(x14_id.clone());
+                            Some(KeptCf {
+                                rule: rule.clone(),
+                                xml: Some(raw),
+                                x14: Some(x14.to_string()),
+                            })
+                        }
+                        _ => None,
+                    };
+                    (rule, kept)
                 }
-                "uniqueValues" => CfRule::UniqueValues {
-                    dxf_id,
-                    stop_if_true,
-                },
-                "timePeriod" => {
-                    let period =
-                        match parse_period_type(cf_rule.attribute("timePeriod").unwrap_or("")) {
-                            Some(p) => p,
-                            None => continue,
-                        };
-                    CfRule::TimePeriod {
-                        time_period: period,
-                        date1: None,
-                        date2: None,
-                        dxf_id,
-                        stop_if_true,
-                    }
-                }
-                // Skip unknown rule types silently
-                _ => continue,
+                (None, Some(raw)) => (
+                    CfRule::Unsupported {
+                        xml: raw,
+                        x14: false,
+                    },
+                    None,
+                ),
+                (None, None) => continue,
             };
 
             result.push(ConditionalFormatting {
                 range: range.clone(),
                 cf_rule: rule,
                 priority,
+                kept,
             });
         }
     }
 
-    result.extend(parse_x14_standalone_rules(ws, theme, dxfs)?);
+    result.extend(parse_x14_standalone_rules(
+        ws, theme, dxfs, &x14_text, &used_ids,
+    )?);
 
     // Excel: priority=1 is the most important rule (lowest number wins).
     // IronCalc: the highest priority number wins (new rules get max+1 and override old ones).
@@ -783,7 +913,9 @@ mod tests {
         let doc = parse_ws(xml);
         let ws = &doc;
         let mut dxfs: Vec<Dxf> = Vec::new();
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut dxfs).unwrap();
+        let rules =
+            load_conditional_formatting(ws, &dummy_theme(), &mut dxfs, &CfRuleText::default())
+                .unwrap();
 
         // Both expression rules are imported.
         assert_eq!(rules.len(), 2);
@@ -832,7 +964,13 @@ mod tests {
         </worksheet>"#;
         let doc = parse_ws(xml);
         let ws = &doc;
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new()).unwrap();
+        let rules = load_conditional_formatting(
+            ws,
+            &dummy_theme(),
+            &mut Vec::new(),
+            &CfRuleText::default(),
+        )
+        .unwrap();
         assert_eq!(rules.len(), 3);
         // Excel priority=1 (most important) must map to the highest IronCalc number (3).
         let p: Vec<u32> = rules.iter().map(|r| r.priority).collect();
@@ -866,7 +1004,13 @@ mod tests {
         </worksheet>"#;
         let doc = parse_ws(xml);
         let ws = &doc;
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new()).unwrap();
+        let rules = load_conditional_formatting(
+            ws,
+            &dummy_theme(),
+            &mut Vec::new(),
+            &CfRuleText::default(),
+        )
+        .unwrap();
         assert_eq!(rules.len(), 1);
         // Single rule: max+1-priority = 5+1-5 = 1
         assert_eq!(rules[0].priority, 1);
@@ -883,7 +1027,13 @@ mod tests {
         </worksheet>"#;
         let doc = parse_ws(xml);
         let ws = &doc;
-        let rules = load_conditional_formatting(ws, &dummy_theme(), &mut Vec::new()).unwrap();
+        let rules = load_conditional_formatting(
+            ws,
+            &dummy_theme(),
+            &mut Vec::new(),
+            &CfRuleText::default(),
+        )
+        .unwrap();
         assert_eq!(rules.len(), 2);
         let above = rules
             .iter()

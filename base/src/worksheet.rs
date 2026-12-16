@@ -96,6 +96,8 @@ impl Worksheet {
             max: constants::LAST_COLUMN,
             width: constants::DEFAULT_COLUMN_WIDTH,
             custom_width: false,
+            outline_level: 0,
+            collapsed: false,
             style: Some(style_index),
             hidden: false,
         }];
@@ -127,6 +129,8 @@ impl Worksheet {
             custom_height: false,
             s: style_index,
             hidden: false,
+            outline_level: 0,
+            collapsed: false,
         });
         Ok(())
     }
@@ -182,6 +186,8 @@ impl Worksheet {
                 custom_width,
                 style: cols[index].style,
                 hidden: cols[index].hidden,
+                outline_level: cols[index].outline_level,
+                collapsed: cols[index].collapsed,
             };
             let col = Col {
                 min: column,
@@ -190,6 +196,8 @@ impl Worksheet {
                 custom_width,
                 style: None,
                 hidden: false,
+                outline_level: cols[index].outline_level,
+                collapsed: cols[index].collapsed,
             };
             let post = Col {
                 min: column + 1,
@@ -198,12 +206,14 @@ impl Worksheet {
                 custom_width,
                 style: cols[index].style,
                 hidden: cols[index].hidden,
+                outline_level: cols[index].outline_level,
+                collapsed: cols[index].collapsed,
             };
             cols.remove(index);
             if column != max {
                 cols.insert(index, post);
             }
-            if custom_width {
+            if custom_width || col.outline_level > 0 || col.collapsed {
                 cols.insert(index, col);
             }
             if column != min {
@@ -410,6 +420,8 @@ impl Worksheet {
             custom_height: false,
             s: 0,
             hidden,
+            outline_level: 0,
+            collapsed: false,
         });
         Ok(())
     }
@@ -442,6 +454,8 @@ impl Worksheet {
             custom_height: true,
             s: 0,
             hidden,
+            outline_level: 0,
+            collapsed: false,
         });
         Ok(())
     }
@@ -484,6 +498,8 @@ impl Worksheet {
             max: column,
             width: width / constants::COLUMN_WIDTH_FACTOR,
             custom_width: width != constants::DEFAULT_COLUMN_WIDTH,
+            outline_level: 0,
+            collapsed: false,
             style,
             hidden,
         };
@@ -517,6 +533,8 @@ impl Worksheet {
                 max: column - 1,
                 width: cols[index].width,
                 custom_width: cols[index].custom_width,
+                outline_level: 0,
+                collapsed: false,
                 style: cols[index].style,
                 hidden: cols[index].hidden,
             };
@@ -525,6 +543,8 @@ impl Worksheet {
                 max,
                 width: cols[index].width,
                 custom_width: cols[index].custom_width,
+                outline_level: 0,
+                collapsed: false,
                 style: cols[index].style,
                 hidden: cols[index].hidden,
             };
