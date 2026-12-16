@@ -1417,6 +1417,8 @@ impl<'a> UserModel<'a> {
                         max: c,
                         width: col.width,
                         custom_width: col.custom_width,
+                        outline_level: col.outline_level,
+                        collapsed: col.collapsed,
                         style: col.style,
                         hidden: col.hidden,
                     });

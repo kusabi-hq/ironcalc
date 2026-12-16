@@ -9,6 +9,7 @@ mod conditional_formatting;
 pub(crate) mod history;
 mod links;
 mod merged_cells;
+mod outline;
 mod named_cell_styles;
 mod recalc;
 mod sequence_detector;

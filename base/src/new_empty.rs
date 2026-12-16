@@ -54,6 +54,8 @@ impl<'a> Model<'a> {
             frozen_columns: 0,
             frozen_rows: 0,
             show_grid_lines: true,
+            outline_summary_below: true,
+            outline_summary_right: true,
             conditional_formatting: vec![],
             links: HashMap::new(),
             kept_xml: Default::default(),

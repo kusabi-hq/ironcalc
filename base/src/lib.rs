@@ -42,6 +42,7 @@ pub mod sheet_data;
 pub mod themes;
 pub mod types;
 pub mod worksheet;
+pub use outline::MAX_OUTLINE_LEVEL;
 
 pub use crate::constants::COLUMN_WIDTH_FACTOR;
 pub use crate::constants::ROW_HEIGHT_FACTOR;
@@ -59,6 +60,7 @@ mod implicit_intersection;
 pub mod links;
 mod merged_cells;
 mod model;
+mod outline;
 mod styles;
 mod tz;
 mod units;
