@@ -234,6 +234,8 @@ fn test_delete_first_column_width() {
         max: 7,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -248,6 +250,8 @@ fn test_delete_first_column_width() {
             max: 6,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -263,6 +267,8 @@ fn test_delete_last_column_width() {
         max: 7,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -277,6 +283,8 @@ fn test_delete_last_column_width() {
             max: 6,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -292,6 +300,8 @@ fn test_delete_last_few_columns_width() {
         max: 17,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -306,6 +316,8 @@ fn test_delete_last_few_columns_width() {
             max: 12,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -320,6 +332,8 @@ fn test_delete_columns_non_overlapping_left() {
         max: 17,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -334,6 +348,8 @@ fn test_delete_columns_non_overlapping_left() {
             max: 13,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -348,6 +364,8 @@ fn test_delete_columns_overlapping_left() {
         max: 20,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -362,6 +380,8 @@ fn test_delete_columns_overlapping_left() {
             max: 16,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -376,6 +396,8 @@ fn test_delete_columns_non_overlapping_right() {
         max: 17,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -390,6 +412,8 @@ fn test_delete_columns_non_overlapping_right() {
             max: 17,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -406,6 +430,8 @@ fn test_delete_middle_column_width() {
         max: 17,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];
@@ -422,6 +448,8 @@ fn test_delete_middle_column_width() {
             max: 14,
             width: 300.0,
             custom_width: true,
+            outline_level: 0,
+            collapsed: false,
             style: None,
             hidden: false,
         }
@@ -438,6 +466,8 @@ fn delete_range_in_columns() {
         max: 10,
         width: 300.0,
         custom_width: true,
+        outline_level: 0,
+        collapsed: false,
         style: None,
         hidden: false,
     }];

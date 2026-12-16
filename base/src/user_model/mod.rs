@@ -10,6 +10,7 @@ pub(crate) mod history;
 mod links;
 mod merged_cells;
 mod named_cell_styles;
+mod outline;
 mod recalc;
 mod sequence_detector;
 mod sort_filter;

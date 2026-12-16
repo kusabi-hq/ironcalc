@@ -54,6 +54,8 @@ impl<'a> Model<'a> {
             frozen_columns: 0,
             frozen_rows: 0,
             show_grid_lines: true,
+            outline_summary_below: true,
+            outline_summary_right: true,
             conditional_formatting: vec![],
             links: HashMap::new(),
             auto_filter: None,
@@ -670,7 +672,7 @@ impl<'a> Model<'a> {
             lambdas: HashMap::new(),
             last_lambda_id: 0,
             evaluation: crate::evaluation::Evaluation::default(),
-            cf_cache: HashMap::new(),
+            cf_state: Vec::new(),
             links: HashMap::new(),
         };
         model.parse_formulas();

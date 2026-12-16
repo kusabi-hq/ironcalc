@@ -157,7 +157,8 @@ fn change_of(diff: &Diff) -> Change {
         | Diff::AddConditionalFormatting { .. }
         | Diff::DeleteConditionalFormatting { .. }
         | Diff::UpdateConditionalFormatting { .. }
-        | Diff::SwapConditionalFormattingPriority { .. } => Change::None,
+        | Diff::SwapConditionalFormattingPriority { .. }
+        | Diff::SetOutlineSummary { .. } => Change::None,
         // Hidden rows change SUBTOTAL; arrays, merges, structure, names,
         // sheets, locale and timezone need a full evaluation
         _ => Change::Full,

@@ -123,3 +123,21 @@ fn subtotal_follows_the_hidden_rows() {
     model.undo().unwrap();
     assert_eq!(model.get_formatted_cell_value(0, 6, 1).unwrap(), "15");
 }
+
+// Grouped rows keep their outline level when a filter hides and shows them, and a row
+// with nothing but a level keeps its entry when it is shown again
+#[test]
+fn hiding_rows_keeps_their_outline_level() {
+    let mut model = new_empty_user_model();
+    model.group_rows(0, 2, 5).unwrap();
+    model.set_rows_hidden(0, 1, 10, true).unwrap();
+    model.set_rows_hidden(0, 1, 10, false).unwrap();
+    for row in 2..=5 {
+        assert_eq!(model.get_row_outline_level(0, row).unwrap(), 1);
+    }
+    assert_eq!(model.get_row_outline_level(0, 6).unwrap(), 0);
+    model.undo().unwrap();
+    model.undo().unwrap();
+    assert_eq!(model.get_row_outline_level(0, 3).unwrap(), 1);
+    assert!(!model.model.is_row_hidden(0, 3).unwrap());
+}

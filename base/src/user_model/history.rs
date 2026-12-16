@@ -4,12 +4,21 @@ use bitcode::{Decode, Encode};
 
 use crate::{
     actions::{CellFormulaRewrite, NameFormulaRewrite},
-    cf_types::CfRule,
+    cf_types::{CfRule, ConditionalFormatting},
     types::{
-        AutoFilter, Cell, Col, Color, Link, MergedCell, Row, SheetState, Style, StyleIncludes,
-        Theme, Worksheet,
+        AutoFilter, Cell, Col, Color, Link, MergedCell, OutlineState, Row, SheetState, Style,
+        StyleIncludes, Theme, Worksheet,
     },
 };
+
+/// Rows (or columns) `first` to `last` that go from the state `old` to the state `new`
+#[derive(Clone, Encode, Decode)]
+pub(crate) struct OutlineRun {
+    pub(crate) first: i32,
+    pub(crate) last: i32,
+    pub(crate) old: OutlineState,
+    pub(crate) new: OutlineState,
+}
 
 #[derive(Clone, Encode, Decode)]
 pub(crate) struct RowData {
@@ -360,6 +369,30 @@ pub(crate) enum Diff {
         sheet: u32,
         old_value: Box<Option<AutoFilter>>,
         new_value: Box<Option<AutoFilter>>,
+    },
+    /// Grouping: the rows (`is_row`) or columns whose outline level, collapsed flag
+    /// or hidden flag changed, as runs of neighbours that changed the same way.
+    SetOutline {
+        sheet: u32,
+        is_row: bool,
+        runs: Vec<OutlineRun>,
+    },
+    /// The conditional formatting rules of a sheet as they were before an insert, delete or move
+    /// of rows or columns displaced their ranges (a rule whose cells are all gone is deleted).
+    /// It sits right before the structural diff, like `RestoreFormulas`: undo puts the rules back
+    /// once the structural change is undone; applying it does nothing, as replaying the
+    /// structural change displaces the ranges again on its own.
+    RestoreConditionalFormatting {
+        sheet: u32,
+        rules: Vec<ConditionalFormatting>,
+    },
+    /// The position of the summary of groups: below (rows) and right (columns) of the details
+    SetOutlineSummary {
+        sheet: u32,
+        old_below: bool,
+        old_right: bool,
+        new_below: bool,
+        new_right: bool,
     },
 }
 

@@ -15,47 +15,68 @@ use crate::{
 // sqref helpers
 // ---------------------------------------------------------------------------
 
-/// Updates a single sqref range part if both corners are fully inside the cut area.
-fn cf_range_part_update_for_cut(part: &str, area: &Area, row_delta: i32, col_delta: i32) -> String {
+/// Updates a single sqref range part for a cut: the cells of the part inside the cut area go
+/// with it to their new place and the rest stays where it is, so a cut across the middle of a
+/// range leaves the range in two (and the moved cells in a third rectangle).
+fn cf_range_part_update_for_cut(
+    part: &str,
+    area: &Area,
+    row_delta: i32,
+    col_delta: i32,
+) -> Vec<String> {
     let upper = part.to_uppercase();
     let segs: Vec<&str> = upper.splitn(2, ':').collect();
-    match segs.len() {
-        1 => {
-            if let Some(r) = utils::parse_reference_a1(segs[0]) {
-                if ref_is_in_area(area.sheet, r.row, r.column, area) {
-                    if let Some(c) = utils::number_to_column(r.column + col_delta) {
-                        return format!("{}{}", c, r.row + row_delta);
-                    }
-                }
-            }
-            part.to_string()
-        }
-        2 => {
-            if let (Some(r1), Some(r2)) = (
-                utils::parse_reference_a1(segs[0]),
-                utils::parse_reference_a1(segs[1]),
-            ) {
-                if ref_is_in_area(area.sheet, r1.row, r1.column, area)
-                    && ref_is_in_area(area.sheet, r2.row, r2.column, area)
-                {
-                    if let (Some(c1), Some(c2)) = (
-                        utils::number_to_column(r1.column + col_delta),
-                        utils::number_to_column(r2.column + col_delta),
-                    ) {
-                        return format!(
-                            "{}{}:{}{}",
-                            c1,
-                            r1.row + row_delta,
-                            c2,
-                            r2.row + row_delta
-                        );
-                    }
-                }
-            }
-            part.to_string()
-        }
-        _ => part.to_string(),
+    let rect = match segs.len() {
+        1 => utils::parse_reference_a1(segs[0]).map(|r| (r.row, r.column, r.row, r.column)),
+        2 => match (
+            utils::parse_reference_a1(segs[0]),
+            utils::parse_reference_a1(segs[1]),
+        ) {
+            (Some(a), Some(b)) => Some((
+                a.row.min(b.row),
+                a.column.min(b.column),
+                a.row.max(b.row),
+                a.column.max(b.column),
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some((r1, c1, r2, c2)) = rect else {
+        return vec![part.to_string()];
+    };
+    // The part and the cut area, as rectangles of rows and columns
+    let (a_r1, a_c1) = (area.row, area.column);
+    let (a_r2, a_c2) = (area.row + area.height - 1, area.column + area.width - 1);
+    let (i_r1, i_c1, i_r2, i_c2) = (r1.max(a_r1), c1.max(a_c1), r2.min(a_r2), c2.min(a_c2));
+    if i_r1 > i_r2 || i_c1 > i_c2 {
+        return vec![part.to_string()];
     }
+    let mut rects = Vec::new();
+    // What stays: above, below, left and right of the cut cells
+    if r1 < i_r1 {
+        rects.push((r1, c1, i_r1 - 1, c2));
+    }
+    if i_r2 < r2 {
+        rects.push((i_r2 + 1, c1, r2, c2));
+    }
+    if c1 < i_c1 {
+        rects.push((i_r1, c1, i_r2, i_c1 - 1));
+    }
+    if i_c2 < c2 {
+        rects.push((i_r1, i_c2 + 1, i_r2, c2));
+    }
+    // What goes
+    rects.push((
+        i_r1 + row_delta,
+        i_c1 + col_delta,
+        i_r2 + row_delta,
+        i_c2 + col_delta,
+    ));
+    rects
+        .into_iter()
+        .filter_map(|(a, b, c, d)| crate::actions::cf_rect_text(a, b, c, d))
+        .collect()
 }
 
 /// Maps a single CF sqref range part to the target location, intersecting with the copied area.
@@ -132,7 +153,7 @@ fn map_cf_sqref_to_target(
 fn cf_sqref_update_for_cut(sqref: &str, area: &Area, row_delta: i32, col_delta: i32) -> String {
     sqref
         .split_whitespace()
-        .map(|p| cf_range_part_update_for_cut(p, area, row_delta, col_delta))
+        .flat_map(|p| cf_range_part_update_for_cut(p, area, row_delta, col_delta))
         .collect::<Vec<_>>()
         .join(" ")
 }

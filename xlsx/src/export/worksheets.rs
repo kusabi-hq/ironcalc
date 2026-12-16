@@ -158,18 +158,96 @@ fn get_sheet_pr(worksheet: &Worksheet) -> String {
         Color::Theme(theme, tint) => format!("<tabColor theme=\"{theme}\" tint=\"{tint}\"/>"),
         Color::None => String::new(),
     };
+    // Excel's defaults are both true; the attributes are written only when one is not
+    let outline_pr = if worksheet.outline_summary_below && worksheet.outline_summary_right {
+        String::new()
+    } else {
+        format!(
+            "<outlinePr summaryBelow=\"{}\" summaryRight=\"{}\"/>",
+            i32::from(worksheet.outline_summary_below),
+            i32::from(worksheet.outline_summary_right)
+        )
+    };
+    // The tab colour and the outline properties come first, in this order
+    let first_children = format!("{tab_color}{outline_pr}");
     match &worksheet.kept_xml.sheet_pr {
-        None if tab_color.is_empty() => String::new(),
-        None => format!("<sheetPr>{tab_color}</sheetPr>"),
-        Some(sheet_pr) if tab_color.is_empty() => sheet_pr.clone(),
+        None if first_children.is_empty() => String::new(),
+        None => format!("<sheetPr>{first_children}</sheetPr>"),
+        Some(sheet_pr) if first_children.is_empty() => sheet_pr.clone(),
         Some(sheet_pr) => match sheet_pr.strip_suffix("/>") {
-            Some(start) => format!("{start}>{tab_color}</sheetPr>"),
+            Some(start) => format!("{start}>{first_children}</sheetPr>"),
             None => match sheet_pr.find('>') {
-                // The tab colour is the first child
-                Some(end) => format!("{}{tab_color}{}", &sheet_pr[..=end], &sheet_pr[end + 1..]),
+                Some(end) => format!(
+                    "{}{first_children}{}",
+                    &sheet_pr[..=end],
+                    &sheet_pr[end + 1..]
+                ),
                 None => sheet_pr.clone(),
             },
         },
+    }
+}
+
+/// `<sheetFormatPr>`: what was read, with the outline levels of the rows and columns, which
+/// are the highest ones in use
+fn get_sheet_format_pr(worksheet: &Worksheet) -> String {
+    let level_row = worksheet
+        .rows
+        .iter()
+        .map(|r| r.outline_level)
+        .max()
+        .unwrap_or(0);
+    let level_col = worksheet
+        .cols
+        .iter()
+        .map(|c| c.outline_level)
+        .max()
+        .unwrap_or(0);
+    let mut levels = String::new();
+    if level_row > 0 {
+        levels.push_str(&format!(" outlineLevelRow=\"{level_row}\""));
+    }
+    if level_col > 0 {
+        levels.push_str(&format!(" outlineLevelCol=\"{level_col}\""));
+    }
+    match &worksheet.kept_xml.sheet_format_pr {
+        None if levels.is_empty() => String::new(),
+        None => format!("<sheetFormatPr defaultRowHeight=\"15\"{levels}/>"),
+        Some(xml) => {
+            let xml = remove_attribute(xml, "outlineLevelRow");
+            let xml = remove_attribute(&xml, "outlineLevelCol");
+            if levels.is_empty() {
+                return xml;
+            }
+            match xml.find('>') {
+                Some(end) => {
+                    let at = if xml[..end].ends_with('/') {
+                        end - 1
+                    } else {
+                        end
+                    };
+                    format!("{}{levels}{}", &xml[..at], &xml[at..])
+                }
+                None => xml,
+            }
+        }
+    }
+}
+
+/// Removes ` name="value"` from the first tag of `xml`
+fn remove_attribute(xml: &str, name: &str) -> String {
+    let end = xml.find('>').unwrap_or(xml.len());
+    let tag = &xml[..end];
+    let pattern = format!(" {name}=\"");
+    match tag.find(&pattern) {
+        Some(start) => {
+            let value_start = start + pattern.len();
+            match tag[value_start..].find('"') {
+                Some(close) => format!("{}{}", &xml[..start], &xml[value_start + close + 1..]),
+                None => xml.to_string(),
+            }
+        }
+        None => xml.to_string(),
     }
 }
 
@@ -227,8 +305,18 @@ pub(crate) fn get_worksheet_xml(
             None => "".to_string(),
         };
         let hidden = if col.hidden { " hidden=\"1\"" } else { "" };
+        let outline = if col.outline_level > 0 {
+            format!(" outlineLevel=\"{}\"", col.outline_level)
+        } else {
+            String::new()
+        };
+        let collapsed = if col.collapsed {
+            " collapsed=\"1\""
+        } else {
+            ""
+        };
         cols_str.push(format!(
-            "<col min=\"{min}\" max=\"{max}\" width=\"{width}\" customWidth=\"{custom_width}\"{column_style}{hidden}/>"
+            "<col min=\"{min}\" max=\"{max}\" width=\"{width}\" customWidth=\"{custom_width}\"{column_style}{hidden}{outline}{collapsed}/>"
         ));
     }
 
@@ -590,13 +678,25 @@ pub(crate) fn get_worksheet_xml(
                 } else {
                     ""
                 };
+                let outline_str = if row_style.outline_level > 0 {
+                    format!(r#" outlineLevel="{}""#, row_style.outline_level)
+                } else {
+                    String::new()
+                };
+                let collapsed_str = if row_style.collapsed {
+                    r#" collapsed="1""#
+                } else {
+                    ""
+                };
                 format!(
-                    r#" s="{}" ht="{}" customHeight="{}" customFormat="{}"{}"#,
+                    r#" s="{}" ht="{}" customHeight="{}" customFormat="{}"{}{}{}"#,
                     row_style.s,
                     row_style.height,
                     i32::from(row_style.custom_height),
                     i32::from(row_style.custom_format),
                     hidden_str,
+                    outline_str,
+                    collapsed_str,
                 )
             }
             None => "".to_string(),
@@ -692,8 +792,10 @@ pub(crate) fn get_worksheet_xml(
         format!(r#"<selection activeCell="{active_cell}" sqref="{sqref}"/>"#)
     };
 
-    let (cf_sections, cf_ext_lst) =
-        get_conditional_formatting_xml(&worksheet.conditional_formatting);
+    let (cf_sections, cf_ext_lst) = get_conditional_formatting_xml(
+        &worksheet.conditional_formatting,
+        worksheet.kept_xml.cf_priority_top,
+    );
 
     let hyperlinks_section = get_hyperlinks_section(worksheet);
 
@@ -701,7 +803,7 @@ pub(crate) fn get_worksheet_xml(
     let kept = &worksheet.kept_xml;
     let kept_xml = |element: &Option<String>| element.clone().unwrap_or_default();
     let sheet_pr = get_sheet_pr(worksheet);
-    let sheet_format_pr = kept_xml(&kept.sheet_format_pr);
+    let sheet_format_pr = get_sheet_format_pr(worksheet);
     let sheet_protection = kept_xml(&kept.sheet_protection);
     let filters = super::filters::get_filters_xml(worksheet);
     let phonetic_pr = kept_xml(&kept.phonetic_pr);

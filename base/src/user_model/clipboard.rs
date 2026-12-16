@@ -742,6 +742,7 @@ impl<'a> UserModel<'a> {
                         range: new_range.clone(),
                         cf_rule: new_rule.clone(),
                         priority,
+                        kept: None,
                     });
                 diff_list.push(Diff::AddConditionalFormatting {
                     sheet,

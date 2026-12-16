@@ -93,6 +93,8 @@ export interface Alignment {
   horizontal: HorizontalAlignment;
   vertical: VerticalAlignment;
   wrap_text: boolean;
+  /** Indent level, 0 to 15 */
+  indent?: number;
 }
 
 export interface CellStyle {
@@ -283,6 +285,7 @@ export interface DxfAlignment {
   horizontal?: HorizontalAlignment;
   vertical?: VerticalAlignment;
   wrap_text?: boolean;
+  indent?: number;
 }
 
 export interface Dxf {

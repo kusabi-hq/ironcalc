@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     dates::{date_to_serial_number, from_excel_date},
-    parser::{ParsePart, Parser, TextToken},
+    parser::{Denominator, Fraction, ParsePart, Parser, TextToken},
 };
 
 pub struct Formatted {
@@ -57,6 +57,119 @@ fn use_group_separator(use_thousands: bool, digit_index: i32, group_sizes: &str)
         }
     }
     false
+}
+
+/// The text of a number in the General format, which is also how a number shows as typed
+fn general_text(value: f64, locale: &Locale) -> String {
+    let value_abs = value.abs();
+    if (1.0e-8..1.0e+11).contains(&value_abs) {
+        let mut text = format!("{value:.9}");
+        text = text.trim_end_matches('0').trim_end_matches('.').to_string();
+        if locale.numbers.symbols.decimal != "." {
+            text = text.replace('.', &locale.numbers.symbols.decimal.to_string());
+        }
+        return text;
+    }
+    if value_abs == 0.0 {
+        return "0".to_string();
+    }
+    let exponent = value_abs.log10().floor();
+    let mantissa = value / 10.0_f64.powf(exponent);
+    let sign = if exponent < 0.0 { '-' } else { '+' };
+    let s = format!("{mantissa:.5}");
+    let mut text = format!(
+        "{}E{}{:02}",
+        s.trim_end_matches('0').trim_end_matches('.'),
+        sign,
+        exponent.abs()
+    );
+    if locale.numbers.symbols.decimal != "." {
+        text = text.replace('.', &locale.numbers.symbols.decimal.to_string());
+    }
+    text
+}
+
+/// The whole part, numerator and denominator that `value` shows as in a fraction format.
+///
+/// With a whole part (`# ?/?`) the fraction is the fractional part of the value, and the
+/// numerator is below the denominator; without (`?/?`) the numerator is as large as it needs.
+/// The denominator is the best one that fits the placeholders (`?/?` up to 9, `??/??` up to 99),
+/// or the fixed one.
+fn best_fraction(value: f64, fraction: &Fraction, has_whole: bool) -> (u64, u64, u64) {
+    let whole = if has_whole { value.floor() } else { 0.0 };
+    let fract = value - whole;
+    let (mut n, d) = match &fraction.denominator {
+        Denominator::Fixed(d) => {
+            let d = (*d).max(1) as u64;
+            ((fract * d as f64).round() as u64, d)
+        }
+        Denominator::Digits(kinds) => {
+            let max = 10u64.pow(kinds.len().min(4) as u32) - 1;
+            let mut best = (0u64, 1u64);
+            let mut best_error = f64::INFINITY;
+            for d in 1..=max {
+                let n = (fract * d as f64).round();
+                let error = (fract - n / d as f64).abs();
+                // The smaller denominator wins a tie
+                if error < best_error - 1e-13 {
+                    best_error = error;
+                    best = (n as u64, d);
+                }
+            }
+            best
+        }
+    };
+    let mut whole = whole as u64;
+    let mut d = d;
+    if has_whole && n >= d {
+        // The fraction rounded up to one
+        whole += n / d;
+        n %= d;
+    }
+    if n == 0 {
+        d = if let Denominator::Fixed(f) = &fraction.denominator {
+            (*f).max(1) as u64
+        } else {
+            1
+        };
+    }
+    (whole, n, d)
+}
+
+/// The text of a fraction: the numerator right-aligned in its placeholders and the
+/// denominator left-aligned in its own, as Excel pads them
+fn fraction_text(n: u64, d: u64, fraction: &Fraction) -> String {
+    let mut text = String::new();
+    let numerator = n.to_string();
+    let missing = fraction.numerator.len().saturating_sub(numerator.len());
+    for kind in fraction.numerator.iter().take(missing) {
+        match kind {
+            '?' => text.push(' '),
+            '0' => text.push('0'),
+            _ => {}
+        }
+    }
+    text.push_str(&numerator);
+    text.push('/');
+    let denominator = d.to_string();
+    text.push_str(&denominator);
+    if let Denominator::Digits(kinds) = &fraction.denominator {
+        for kind in kinds.iter().skip(denominator.len()) {
+            if *kind == '?' {
+                text.push(' ');
+            }
+        }
+    }
+    text
+}
+
+/// The width of a fraction when there is nothing to show of it
+fn fraction_blank(fraction: &Fraction) -> String {
+    let denominator = match &fraction.denominator {
+        Denominator::Digits(kinds) => kinds.len(),
+        Denominator::Fixed(d) => d.to_string().len(),
+    };
+    " ".repeat(fraction.numerator.len() + 1 + denominator)
 }
 
 pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Formatted {
@@ -124,49 +237,11 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
             color: None,
             error: Some("Problem parsing format string".to_owned()),
         },
-        ParsePart::General(..) => {
-            // FIXME: This is "General formatting"
-            // We should have different codepaths for general formatting and errors
-            let value_abs = value.abs();
-            if (1.0e-8..1.0e+11).contains(&value_abs) {
-                let mut text = format!("{value:.9}");
-                text = text.trim_end_matches('0').trim_end_matches('.').to_string();
-                if locale.numbers.symbols.decimal != "." {
-                    text = text.replace('.', &locale.numbers.symbols.decimal.to_string());
-                }
-                Formatted {
-                    text,
-                    color: None,
-                    error: None,
-                }
-            } else {
-                if value_abs == 0.0 {
-                    return Formatted {
-                        text: "0".to_string(),
-                        color: None,
-                        error: None,
-                    };
-                }
-                let exponent = value_abs.log10().floor();
-                value /= 10.0_f64.powf(exponent);
-                let sign = if exponent < 0.0 { '-' } else { '+' };
-                let s = format!("{value:.5}");
-                let mut text = format!(
-                    "{}E{}{:02}",
-                    s.trim_end_matches('0').trim_end_matches('.'),
-                    sign,
-                    exponent.abs()
-                );
-                if locale.numbers.symbols.decimal != "." {
-                    text = text.replace('.', &locale.numbers.symbols.decimal.to_string());
-                }
-                Formatted {
-                    text,
-                    color: None,
-                    error: None,
-                }
-            }
-        }
+        ParsePart::General(..) => Formatted {
+            text: general_text(value, locale),
+            color: None,
+            error: None,
+        },
         ParsePart::Date(p) => {
             let tokens = &p.tokens;
             let mut text = "".to_string();
@@ -194,8 +269,9 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
                         text = format!("{text} ");
                     }
                     TextToken::Raw => {
-                        text = format!("{text}{value}");
+                        text = format!("{text}{}", general_text(value, locale));
                     }
+                    TextToken::Fraction(_) => {}
                     TextToken::Digit(_) => {}
                     TextToken::Period => {}
                     TextToken::Day => match date {
@@ -431,6 +507,7 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
             }
         }
         ParsePart::Number(p) => {
+            let typed = value;
             let mut text = "".to_string();
             if let Some(c) = p.currency {
                 text = format!("{c}");
@@ -438,9 +515,15 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
             let tokens = &p.tokens;
             value = value * 100.0_f64.powi(p.percent) / (1000.0_f64.powi(p.comma));
             // p.precision is the number of significant digits _after_ the decimal point
+            let has_fraction = p.tokens.iter().any(|t| matches!(t, TextToken::Fraction(_)));
             value = to_precision(
                 value,
-                (p.precision as usize) + format!("{}", value.abs().floor()).len(),
+                if has_fraction {
+                    // The fraction rounds, not the value
+                    15
+                } else {
+                    (p.precision as usize) + format!("{}", value.abs().floor()).len()
+                },
             );
             let mut value_abs = value.abs();
             let mut exponent_part: Vec<char> = vec![];
@@ -459,7 +542,22 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
                 }
             }
             let l_exp = exponent_part.len() as i32;
-            let int_number = if p.precision == 0 {
+            let fraction = tokens.iter().find_map(|t| match t {
+                TextToken::Fraction(f) => Some(f),
+                _ => None,
+            });
+            let mut fraction_shown = String::new();
+            let mut fraction_is_zero = false;
+            let int_number = if let Some(fraction) = fraction {
+                let (whole, n, d) = best_fraction(value_abs, fraction, p.digit_count > 0);
+                fraction_is_zero = whole == 0 && n == 0;
+                fraction_shown = if n == 0 && (whole > 0 || p.digit_count > 0) {
+                    fraction_blank(fraction)
+                } else {
+                    fraction_text(n, d, fraction)
+                };
+                whole as f64
+            } else if p.precision == 0 {
                 value_abs.round()
             } else {
                 value_abs.floor()
@@ -467,8 +565,15 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
             let mut int_part: Vec<char> = format!("{}", int_number).chars().collect();
             if int_number as i64 == 0 {
                 int_part = vec![];
+                if fraction_is_zero && p.digit_count > 0 {
+                    int_part = vec!['0'];
+                }
             }
-            let fract_part = get_fract_part(value_abs, p.precision, int_part.len());
+            let fract_part = if fraction.is_some() {
+                vec![]
+            } else {
+                get_fract_part(value_abs, p.precision, int_part.len())
+            };
             // ln is the number of digits of the integer part of the value
             let ln = int_part.len() as i32;
             // digit count is the number of digit tokens ('0', '?' and '#') to the left of the decimal point
@@ -481,7 +586,11 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
             let group_separator = symbols.group.to_owned();
             let decimal_separator = symbols.decimal.to_owned();
             // There probably are better ways to check if a number at a given precision is negative :/
-            let is_negative = value < -(10.0_f64.powf(-(p.precision as f64)));
+            let is_negative = if fraction.is_some() {
+                value < 0.0 && !fraction_is_zero
+            } else {
+                value < -(10.0_f64.powf(-(p.precision as f64)))
+            };
             let mut needs_period = false;
 
             for token in tokens {
@@ -503,7 +612,14 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
                         text = format!("{text} ");
                     }
                     TextToken::Raw => {
-                        text = format!("{text}{value}");
+                        // A number as it was typed
+                        text = format!("{text}{}", general_text(typed, locale));
+                    }
+                    TextToken::Fraction(_) => {
+                        if is_negative && digit_count == 0 {
+                            text.push('-');
+                        }
+                        text.push_str(&fraction_shown);
                     }
                     TextToken::Period => {
                         // if !fract_part.is_empty() &&  {

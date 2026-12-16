@@ -164,6 +164,10 @@ pub struct WorksheetKeptXml {
     pub row_breaks: Option<String>,
     /// `<colBreaks>`
     pub col_breaks: Option<String>,
+    /// The highest priority number the conditional formatting rules had in the file. Priorities
+    /// are numbered the other way round in the model, so this is what writes them back as they
+    /// were.
+    pub cf_priority_top: Option<u32>,
 }
 
 /// A defined name. The `sheet_id` is the sheet index in case the name is local
@@ -278,6 +282,10 @@ pub struct Worksheet {
     pub frozen_columns: i32,
     /// Whether or not to show the grid lines in the worksheet
     pub show_grid_lines: bool,
+    /// Outline: the summary row of a group is below its detail rows (`summaryBelow`)
+    pub outline_summary_below: bool,
+    /// Outline: the summary column of a group is right of its detail columns (`summaryRight`)
+    pub outline_summary_right: bool,
     pub conditional_formatting: Vec<ConditionalFormatting>,
     /// Hyperlinks in the worksheet, keyed by (row, column) of the cell they are attached to
     pub links: HashMap<(i32, i32), Link>,
@@ -510,6 +518,10 @@ pub struct Row {
     pub custom_height: bool,
     pub s: i32,
     pub hidden: bool,
+    /// Outline (grouping) level, 0 to 7: 0 is not grouped
+    pub outline_level: u8,
+    /// The row that summarizes a collapsed group has this flag
+    pub collapsed: bool,
 }
 
 // ECMA-376-1:2016 section 18.3.1.13
@@ -524,6 +536,10 @@ pub struct Col {
     pub custom_width: bool,
     pub hidden: bool,
     pub style: Option<i32>,
+    /// Outline (grouping) level, 0 to 7: 0 is not grouped
+    pub outline_level: u8,
+    /// The column that summarizes a collapsed group has this flag
+    pub collapsed: bool,
 }
 
 /// Cell type enum matching Excel TYPE() function values.
@@ -965,6 +981,18 @@ pub struct Alignment {
     #[serde(default = "default_as_false")]
     #[serde(skip_serializing_if = "is_false")]
     pub wrap_text: bool,
+    /// Indent level, 0 to 15 ([MAX_INDENT]). It shows with a left, right or distributed
+    /// alignment.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero_indent")]
+    pub indent: u8,
+}
+
+/// The highest indent level of a cell
+pub const MAX_INDENT: u8 = 15;
+
+fn is_zero_indent(indent: &u8) -> bool {
+    *indent == 0
 }
 
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
@@ -1210,4 +1238,15 @@ mod test {
         assert!(!is_valid_hex_color("#fff")); // CSS shorthand
         assert!(!is_valid_hex_color("#ffffff00")); // with alpha channel
     }
+}
+
+/// The grouping state of one row or column
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Copy, Default)]
+pub struct OutlineState {
+    /// Outline level, 0 to 7: 0 is not grouped
+    pub level: u8,
+    /// This is the summary row (or column) of a collapsed group
+    pub collapsed: bool,
+    /// The row (or column) is hidden
+    pub hidden: bool,
 }
