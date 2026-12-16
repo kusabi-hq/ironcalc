@@ -5,6 +5,7 @@ mod conditional_formatting;
 mod doc_props;
 mod dxfs_styles;
 mod escape;
+mod filters;
 mod shared_strings;
 mod sheet_parts;
 mod styles;

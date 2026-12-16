@@ -703,6 +703,7 @@ pub(crate) fn get_worksheet_xml(
     let sheet_pr = get_sheet_pr(worksheet);
     let sheet_format_pr = kept_xml(&kept.sheet_format_pr);
     let sheet_protection = kept_xml(&kept.sheet_protection);
+    let filters = super::filters::get_filters_xml(worksheet);
     let phonetic_pr = kept_xml(&kept.phonetic_pr);
     let data_validations = kept_xml(&kept.data_validations);
     let print_options = kept_xml(&kept.print_options);
@@ -728,6 +729,7 @@ pub(crate) fn get_worksheet_xml(
   {sheet_data}\
   </sheetData>\
   {sheet_protection}\
+  {filters}\
   {merge_cells_section}\
   {phonetic_pr}\
   {cf_sections}\

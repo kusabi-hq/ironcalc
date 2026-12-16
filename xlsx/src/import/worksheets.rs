@@ -1104,6 +1104,8 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
 
     let kept_xml = load_kept_xml(ws);
 
+    let (auto_filter, sort_state) = super::filters::load_filters(ws);
+
     Ok(Worksheet {
         dimension,
         cols,
@@ -1121,6 +1123,8 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         show_grid_lines: sheet_view.show_grid_lines,
         conditional_formatting,
         links,
+        auto_filter,
+        sort_state,
         kept_xml,
     })
 }

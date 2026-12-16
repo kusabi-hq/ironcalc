@@ -105,6 +105,18 @@ pub(crate) fn get_workbook_xml(workbook: &Workbook, selected_sheet: u32) -> Stri
         ))
     }
 
+    // The filter of a sheet has a hidden name of its own, as Excel writes it
+    for (index, worksheet) in workbook.worksheets.iter().enumerate() {
+        if let Some(filter) = &worksheet.auto_filter {
+            let reference =
+                super::filters::filter_database_reference(&worksheet.name, &filter.reference);
+            defined_names_str.push(format!(
+                "<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"{index}\" hidden=\"1\">{}</definedName>",
+                escape_xml(&reference)
+            ));
+        }
+    }
+
     let sheets = sheets_str.join("");
     let defined_names = defined_names_str.join("");
     let workbook_protection = workbook
