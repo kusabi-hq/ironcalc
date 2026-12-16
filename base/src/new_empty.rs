@@ -670,7 +670,7 @@ impl<'a> Model<'a> {
             lambdas: HashMap::new(),
             last_lambda_id: 0,
             evaluation: crate::evaluation::Evaluation::default(),
-            cf_cache: HashMap::new(),
+            cf_state: Vec::new(),
             links: HashMap::new(),
         };
         model.parse_formulas();

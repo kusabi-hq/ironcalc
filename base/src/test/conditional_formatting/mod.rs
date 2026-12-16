@@ -2,6 +2,7 @@
 
 mod average;
 mod cell_is;
+mod perf;
 mod duplicates;
 mod formula;
 mod priority;
