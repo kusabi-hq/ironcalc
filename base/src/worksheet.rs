@@ -414,6 +414,84 @@ impl Worksheet {
         Ok(())
     }
 
+    /// The runs of hidden rows between `first` and `last`, both included, as
+    /// inclusive `(first, last)` pairs in ascending order. Rows next to each
+    /// other are one run.
+    pub fn hidden_row_runs(&self, first: i32, last: i32) -> Vec<(i32, i32)> {
+        let mut hidden: Vec<i32> = self
+            .rows
+            .iter()
+            .filter(|r| r.hidden && r.r >= first && r.r <= last)
+            .map(|r| r.r)
+            .collect();
+        hidden.sort_unstable();
+        hidden.dedup();
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        for row in hidden {
+            match runs.last_mut() {
+                Some((_, end)) if *end + 1 == row => *end = row,
+                _ => runs.push((row, row)),
+            }
+        }
+        runs
+    }
+
+    /// Shows every row between `first` and `last`, both included, and then hides
+    /// the rows of `runs` (inclusive `(first, last)` pairs; the part outside
+    /// `first..=last` is ignored). The cost is that of one pass over the rows
+    /// the sheet has an entry for, plus the rows hidden.
+    pub fn set_hidden_row_runs(
+        &mut self,
+        first: i32,
+        last: i32,
+        runs: &[(i32, i32)],
+    ) -> Result<(), String> {
+        if !is_valid_row(first) || !is_valid_row(last) || first > last {
+            return Err(format!("Rows '{first}' to '{last}' are not valid."));
+        }
+        let mut index: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+        for (i, r) in self.rows.iter_mut().enumerate() {
+            if r.r >= first && r.r <= last {
+                r.hidden = false;
+                index.insert(r.r, i);
+            }
+        }
+        let default_height = constants::DEFAULT_ROW_HEIGHT / constants::ROW_HEIGHT_FACTOR;
+        let mut added: Vec<Row> = Vec::new();
+        for &(start, end) in runs {
+            for row in start.max(first)..=end.min(last) {
+                match index.get(&row) {
+                    // A row of a run listed twice
+                    Some(&usize::MAX) => {}
+                    Some(&i) => self.rows[i].hidden = true,
+                    None => {
+                        index.insert(row, usize::MAX);
+                        added.push(Row {
+                            height: default_height,
+                            r: row,
+                            custom_format: false,
+                            custom_height: false,
+                            s: 0,
+                            hidden: true,
+                        });
+                    }
+                }
+            }
+        }
+        // A row left with nothing but its defaults does not need an entry
+        self.rows.retain(|r| {
+            r.hidden
+                || r.r < first
+                || r.r > last
+                || r.custom_format
+                || r.custom_height
+                || r.s != 0
+                || r.height != default_height
+        });
+        self.rows.extend(added);
+        Ok(())
+    }
+
     /// Changes the height of a row.
     ///   * If the row does not a have a style we add it.
     ///   * If it has we modify the height and make sure it is applied.

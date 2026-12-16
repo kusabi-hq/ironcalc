@@ -1,4 +1,5 @@
 mod conditional_formatting;
+mod filters;
 mod metadata;
 pub(crate) mod shared_strings;
 mod sheet_data;
@@ -120,6 +121,10 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
         .iter()
         .map(|s| s.name.clone())
         .collect::<Vec<_>>();
+    // The filter's own name is written again from the sheet's filter
+    workbook
+        .defined_names
+        .retain(|dn| dn.name != "_xlnm._FilterDatabase");
     for dn in &mut workbook.defined_names {
         dn.formula = reparse_formula_hack(&dn.formula, &worksheet_names)?;
     }

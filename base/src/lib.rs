@@ -54,11 +54,14 @@ mod constants;
 mod cut_paste;
 mod dependencies;
 mod evaluation;
+mod filter;
 mod functions;
 mod implicit_intersection;
 pub mod links;
 mod merged_cells;
 mod model;
+mod references;
+mod sort;
 mod styles;
 mod tz;
 mod units;
@@ -72,11 +75,16 @@ mod test;
 #[cfg(any(test, feature = "mock_time"))]
 pub mod mock_time;
 
+pub use filter::{FilterValue, FilterValues, MAX_FILTER_VALUES};
 pub use locale::get_supported_locales;
 pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;
 pub use model::FmtSettings;
 pub use model::Model;
+pub use references::ReferenceChange;
+pub use sort::{
+    compare_text, SortKey, SortOptions, MAX_SORT_KEYS, SORT_ARRAY_ERROR, SORT_MERGED_CELLS_ERROR,
+};
 pub use user_model::BorderArea;
 pub use user_model::UserModel;
 pub use user_model::{Clipboard, ClipboardCell, ClipboardData, ClipboardTuple};

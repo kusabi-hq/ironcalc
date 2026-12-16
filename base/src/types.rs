@@ -281,8 +281,219 @@ pub struct Worksheet {
     pub conditional_formatting: Vec<ConditionalFormatting>,
     /// Hyperlinks in the worksheet, keyed by (row, column) of the cell they are attached to
     pub links: HashMap<(i32, i32), Link>,
+    /// The filter of the sheet: the buttons on its header row and what each column shows.
+    /// A table's own filter is not this one, it stays with the [Table].
+    pub auto_filter: Option<AutoFilter>,
+    /// The sort that was last applied to the sheet's data, when it is not the filter's
+    /// (`<sortState>` as a child of the worksheet)
+    pub sort_state: Option<SortState>,
     /// Parts of the worksheet IronCalc does not use, kept to be written back
     pub kept_xml: WorksheetKeptXml,
+}
+
+/// The filter of a sheet (`<autoFilter>`, ECMA-376-1:2016 section 18.3.1.2).
+///
+/// The rows of `reference` below its first one are the rows the filter shows or hides. The
+/// first row holds the buttons. What a row shows is in the hidden state of the rows
+/// ([Row::hidden]), which the filter sets when it is applied: editing a cell does not
+/// apply it again.
+#[derive(Encode, Decode, Debug, PartialEq, Clone, Default)]
+pub struct AutoFilter {
+    /// The range with its header row, in A1 style and without the sheet: `A1:D20`
+    pub reference: String,
+    /// The columns that have a condition or a hidden button, in any order
+    pub columns: Vec<FilterColumn>,
+    /// The sort that was last applied inside the filter (`<sortState>`)
+    pub sort_state: Option<SortState>,
+    /// Elements of the filter that are not modelled and are kept as read. Not used by the file
+    /// reader today: an `<extLst>` is dropped, as its namespaces cannot be written back.
+    pub extension_xml: Option<String>,
+}
+
+/// What one column of a filter shows (`<filterColumn>`, 18.3.1.7)
+#[derive(Encode, Decode, Debug, PartialEq, Clone)]
+pub struct FilterColumn {
+    /// The column inside the range, counted from 0 (`colId`): 0 is the first column of
+    /// [AutoFilter::reference]
+    pub column_id: u32,
+    /// The button of the column is not shown (`hiddenButton`)
+    pub hidden_button: bool,
+    /// What the column lets through. `None` for a column that only has its button hidden.
+    pub criteria: Option<FilterCriteria>,
+    /// What of the column's XML is not modelled (an icon filter), kept as read
+    pub extension_xml: Option<String>,
+}
+
+/// A condition on the cells of a column. A row is shown when every column's condition lets it
+/// through.
+#[derive(Encode, Decode, Debug, PartialEq, Clone)]
+pub enum FilterCriteria {
+    /// Only the cells whose displayed text is in the list (`<filters>`)
+    Values {
+        /// The texts that are shown, compared without regard to case
+        values: Vec<String>,
+        /// Empty cells are shown too (`blank`)
+        blank: bool,
+        /// Dates that are shown, as years, months and days (`<dateGroupItem>`)
+        date_groups: Vec<DateGroup>,
+    },
+    /// One or two conditions (`<customFilters>`). Text conditions are conditions with
+    /// wildcards: "begins with a" is `Equal` and `a*`, "contains a" is `Equal` and `*a*`,
+    /// "does not contain a" is `NotEqual` and `*a*`.
+    Custom {
+        /// The first condition
+        first: CustomFilter,
+        /// The second condition and how it joins the first: `true` for AND, `false` for OR
+        second: Option<(bool, CustomFilter)>,
+    },
+    /// The largest or the smallest values (`<top10>`)
+    Top10 {
+        /// The largest (`true`) or the smallest
+        top: bool,
+        /// `value` is a percent of the cells and not a number of them
+        percent: bool,
+        /// How many cells or what percent
+        value: f64,
+    },
+    /// A condition that depends on today's date or on the other cells (`<dynamicFilter>`)
+    Dynamic {
+        /// Which one
+        kind: DynamicFilterKind,
+        /// For above and below average the average, as Excel wrote it (`val`)
+        value: Option<f64>,
+        /// For the dates the end of the period, as Excel wrote it (`maxVal`)
+        max_value: Option<f64>,
+    },
+    /// Cells of a colour (`<colorFilter>`). It is kept and written back, not applied: every row
+    /// passes it.
+    Color {
+        /// The fill colour (`true`) or the font colour
+        cell_color: bool,
+        /// The colour, as an index of the workbook's differential formats
+        dxf_id: Option<u32>,
+    },
+}
+
+/// A condition of a custom filter (`<customFilter>`, 18.3.1.26)
+#[derive(Encode, Decode, Debug, PartialEq, Clone)]
+pub struct CustomFilter {
+    /// How the cell is compared with `value`
+    pub operator: FilterOperator,
+    /// The value to compare with. For `Equal` and `NotEqual` and text, `*` stands for any
+    /// number of characters and `?` for one, and `~` quotes them.
+    pub value: String,
+}
+
+/// How a custom filter compares (`ST_FilterOperator`)
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Copy)]
+pub enum FilterOperator {
+    /// `equal`
+    Equal,
+    /// `lessThan`
+    LessThan,
+    /// `lessThanOrEqual`
+    LessThanOrEqual,
+    /// `notEqual`
+    NotEqual,
+    /// `greaterThanOrEqual`
+    GreaterThanOrEqual,
+    /// `greaterThan`
+    GreaterThan,
+}
+
+/// The dynamic filters (`ST_DynamicFilterType`)
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Copy)]
+#[allow(missing_docs)]
+pub enum DynamicFilterKind {
+    AboveAverage,
+    BelowAverage,
+    Tomorrow,
+    Today,
+    Yesterday,
+    NextWeek,
+    ThisWeek,
+    LastWeek,
+    NextMonth,
+    ThisMonth,
+    LastMonth,
+    NextQuarter,
+    ThisQuarter,
+    LastQuarter,
+    NextYear,
+    ThisYear,
+    LastYear,
+    YearToDate,
+    /// The first to the fourth quarter of any year
+    Quarter(u8),
+    /// January to December of any year
+    Month(u8),
+}
+
+/// A group of dates that a values filter shows (`<dateGroupItem>`, 18.3.2.4): the year, and
+/// down to the level of `grouping` the month, day, hour, minute and second.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
+pub struct DateGroup {
+    /// The year
+    pub year: u32,
+    /// The month, from 1
+    pub month: Option<u32>,
+    /// The day of the month, from 1
+    pub day: Option<u32>,
+    /// The hour
+    pub hour: Option<u32>,
+    /// The minute
+    pub minute: Option<u32>,
+    /// The second
+    pub second: Option<u32>,
+    /// How deep the group goes
+    pub grouping: DateGrouping,
+}
+
+/// How deep a [DateGroup] goes (`ST_DateTimeGrouping`)
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Copy)]
+#[allow(missing_docs)]
+pub enum DateGrouping {
+    Year,
+    Month,
+    Day,
+    Hour,
+    Minute,
+    Second,
+}
+
+/// A sort as it was applied (`<sortState>`, 18.3.1.92): what Excel shows as the arrow of
+/// the sorted column. Sorting does not set it.
+#[derive(Encode, Decode, Debug, PartialEq, Clone)]
+pub struct SortState {
+    /// The range that was sorted, without its header row: `A2:D20`
+    pub reference: String,
+    /// The sort was from left to right (`columnSort`)
+    pub column_sort: bool,
+    /// The sort took case into account (`caseSensitive`)
+    pub case_sensitive: bool,
+    /// The levels, the most important first
+    pub conditions: Vec<SortCondition>,
+    /// The `sortMethod` attribute, kept as read
+    pub extension_xml: Option<String>,
+}
+
+/// A level of a [SortState] (`<sortCondition>`, 18.3.1.91)
+#[derive(Encode, Decode, Debug, PartialEq, Clone)]
+pub struct SortCondition {
+    /// The column or row sorted by, `A2:A20`
+    pub reference: String,
+    /// Largest first
+    pub descending: bool,
+    /// What the sort looked at: `value`, `cellColor`, `fontColor` or `icon`
+    pub sort_by: String,
+    /// A custom list (`customList`)
+    pub custom_list: Option<String>,
+    /// The colour sorted by, as an index of the workbook's differential formats
+    pub dxf_id: Option<u32>,
+    /// The icon set sorted by (`iconSet`)
+    pub icon_set: Option<String>,
+    /// The icon sorted by (`iconId`)
+    pub icon_id: Option<u32>,
 }
 
 /// Internal representation of Excel's sheet_data

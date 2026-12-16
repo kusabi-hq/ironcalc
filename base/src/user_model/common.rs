@@ -16,8 +16,9 @@ use crate::{
     },
     model::{FmtSettings, Model},
     types::{
-        Alignment, ArrayKind, BorderItem, Cell, CellType, Col, Color, HorizontalAlignment,
-        MergedCell, SheetProperties, SheetState, Style, Theme, VerticalAlignment,
+        Alignment, ArrayKind, AutoFilter, BorderItem, Cell, CellType, Col, Color,
+        HorizontalAlignment, MergedCell, SheetProperties, SheetState, Style, Theme,
+        VerticalAlignment,
     },
 };
 
@@ -1275,9 +1276,11 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_filter = self.model.workbook.worksheet(sheet)?.auto_filter.clone();
         let rewrites = self.model.insert_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.filter_snapshot_diffs(sheet, old_filter));
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::InsertRows {
             sheet,
@@ -1308,11 +1311,13 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_filter = self.model.workbook.worksheet(sheet)?.auto_filter.clone();
         let rewrites = self
             .model
             .insert_columns_tracked(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.filter_snapshot_diffs(sheet, old_filter));
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::InsertColumns {
             sheet,
@@ -1376,9 +1381,11 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_filter = self.model.workbook.worksheet(sheet)?.auto_filter.clone();
         let rewrites = self.model.delete_rows_tracked(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.filter_snapshot_diffs(sheet, old_filter));
         diff_list.extend(link_diffs);
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::DeleteRows {
@@ -1457,11 +1464,13 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_filter = self.model.workbook.worksheet(sheet)?.auto_filter.clone();
         let rewrites = self
             .model
             .delete_columns_tracked(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.filter_snapshot_diffs(sheet, old_filter));
         diff_list.extend(link_diffs);
         push_formula_rewrites(&mut diff_list, rewrites);
         diff_list.push(Diff::DeleteColumns {
@@ -1504,10 +1513,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_filter = self.model.workbook.worksheet(sheet)?.auto_filter.clone();
         self.model
             .move_columns_action(sheet, column, column_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.filter_snapshot_diffs(sheet, old_filter));
         diff_list.push(Diff::MoveColumns {
             sheet,
             column,
@@ -1547,10 +1558,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_filter = self.model.workbook.worksheet(sheet)?.auto_filter.clone();
         self.model
             .move_rows_action(sheet, row, row_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.filter_snapshot_diffs(sheet, old_filter));
         diff_list.push(Diff::MoveRows {
             sheet,
             row,
@@ -1653,9 +1666,24 @@ impl<'a> UserModel<'a> {
         Ok(())
     }
 
-    /// Sets the hidden state of a range of rows in a single diff list
-    ///// See also:
+    /// The reference `reference` after `change`: see [Model::displace_reference].
+    pub fn displace_reference(
+        &self,
+        reference: &str,
+        home_sheet: u32,
+        change: &crate::ReferenceChange,
+    ) -> Result<String, String> {
+        self.model.displace_reference(reference, home_sheet, change)
+    }
+
+    /// Sets the hidden state of the rows `row_start..=row_end`, as one diff for the whole range
+    /// and not one for each row: the diff of hiding 100,000 rows is a few bytes.
+    ///
+    /// Undoing it puts back the rows that were hidden in the range before.
+    ///
+    /// See also:
     /// * [Model::set_row_hidden]
+    /// * [UserModel::hidden_row_ranges]
     pub fn set_rows_hidden(
         &mut self,
         sheet: u32,
@@ -1663,17 +1691,27 @@ impl<'a> UserModel<'a> {
         row_end: i32,
         hidden: bool,
     ) -> Result<(), String> {
-        let mut diff_list = Vec::new();
-        for row in row_start..=row_end {
-            let old_value = self.model.workbook.worksheet(sheet)?.is_row_hidden(row)?;
-            diff_list.push(Diff::SetRowHidden {
-                sheet,
-                row,
-                new_value: hidden,
-                old_value,
-            });
-            self.model.set_row_hidden(sheet, row, hidden)?;
-        }
+        let old_runs = self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .hidden_row_runs(row_start, row_end);
+        let new_runs = if hidden {
+            vec![(row_start, row_end)]
+        } else {
+            vec![]
+        };
+        self.model
+            .workbook
+            .worksheet_mut(sheet)?
+            .set_hidden_row_runs(row_start, row_end, &new_runs)?;
+        let diff_list = vec![Diff::SetRowsHidden {
+            sheet,
+            row_start,
+            row_end,
+            old_runs,
+            new_runs,
+        }];
         // Select the next visible row if needed
         if hidden && self.view.sheet == sheet {
             // We select the next visible row
@@ -1700,7 +1738,24 @@ impl<'a> UserModel<'a> {
             self.set_selected_range(row, 1, row, LAST_COLUMN)?;
         }
         self.push_diff_list(diff_list);
+        // SUBTOTAL does not count the rows that are hidden
+        self.evaluate_if_not_paused();
         Ok(())
+    }
+
+    /// The runs of hidden rows between `row_start` and `row_end`, both included, as inclusive
+    /// `(first, last)` pairs in ascending order.
+    pub fn hidden_row_ranges(
+        &self,
+        sheet: u32,
+        row_start: i32,
+        row_end: i32,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .hidden_row_runs(row_start, row_end))
     }
 
     /// Sets the height of a range of rows in a single diff list
@@ -2481,6 +2536,29 @@ impl<'a> UserModel<'a> {
     /// The snapshot has `old_value == new_value` — a no-op when applied — and
     /// must go *before* the structural diff in the list, so that on undo
     /// (replayed in reverse) it runs last and restores the exact original list.
+    /// The same for the filter of the sheet, whose range moves with the rows and columns
+    pub(super) fn filter_snapshot_diffs(
+        &self,
+        sheet: u32,
+        old_filter: Option<AutoFilter>,
+    ) -> Vec<Diff> {
+        let now = self
+            .model
+            .workbook
+            .worksheet(sheet)
+            .map(|w| w.auto_filter.clone())
+            .unwrap_or(None);
+        if now != old_filter {
+            vec![Diff::SetAutoFilter {
+                sheet,
+                old_value: Box::new(old_filter.clone()),
+                new_value: Box::new(old_filter),
+            }]
+        } else {
+            vec![]
+        }
+    }
+
     pub(super) fn merged_cells_snapshot_diffs(
         &self,
         sheet: u32,

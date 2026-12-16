@@ -12,6 +12,7 @@ mod merged_cells;
 mod named_cell_styles;
 mod recalc;
 mod sequence_detector;
+mod sort_filter;
 mod ui;
 mod undo_redo;
 

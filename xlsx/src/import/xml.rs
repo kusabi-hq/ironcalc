@@ -77,6 +77,11 @@ impl XmlNode {
     }
 
     /// True if the local name is `name`, whatever the namespace.
+    /// The local name of the element.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(crate) fn has_tag_name(&self, name: &str) -> bool {
         self.name == name
     }

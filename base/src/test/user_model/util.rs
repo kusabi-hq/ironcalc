@@ -75,3 +75,49 @@ impl<'a> UserModel<'a> {
         style.border
     }
 }
+
+/// Builds a model with `setup`, runs `op` on it and checks what `probe` sees at each stage, through every route:
+///
+/// * after the operation, after `undo` and after `redo` on the model itself;
+/// * in a second model that replays the queued diffs with `apply_external_diffs`;
+/// * in that second model with `undo_external_diffs` and then `apply_external_diffs` again.
+///
+pub fn check_history<P: PartialEq + std::fmt::Debug>(
+    setup: impl FnOnce(&mut UserModel),
+    op: impl FnOnce(&mut UserModel),
+    probe: impl Fn(&UserModel) -> P,
+) {
+    let mut model = new_empty_user_model();
+    setup(&mut model);
+    let model = &mut model;
+    let mut remote = new_empty_user_model();
+    remote
+        .apply_external_diffs(&model.flush_send_queue())
+        .unwrap();
+    let before = probe(model);
+    assert_eq!(probe(&remote), before, "the remote model starts equal");
+
+    op(model);
+    let after = probe(model);
+    let step = model.flush_send_queue();
+
+    // The second model replays the step
+    remote.apply_external_diffs(&step).unwrap();
+    assert_eq!(probe(&remote), after, "apply_external_diffs");
+    remote.undo_external_diffs(&step).unwrap();
+    assert_eq!(probe(&remote), before, "undo_external_diffs");
+    remote.apply_external_diffs(&step).unwrap();
+    assert_eq!(probe(&remote), after, "apply_external_diffs again");
+
+    // Undo and redo, here and through the queue
+    model.undo().unwrap();
+    assert_eq!(probe(model), before, "undo");
+    let undo = model.flush_send_queue();
+    remote.apply_external_diffs(&undo).unwrap();
+    assert_eq!(probe(&remote), before, "the undo in the queue");
+    model.redo().unwrap();
+    assert_eq!(probe(model), after, "redo");
+    let redo = model.flush_send_queue();
+    remote.apply_external_diffs(&redo).unwrap();
+    assert_eq!(probe(&remote), after, "the redo in the queue");
+}
